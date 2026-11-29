@@ -2,7 +2,10 @@
 
 Velg Fra- og Til-holdeplass og se de neste avgangene. Bussene som kjører strekningen vises live på kartet. Appen bruker de åpne API-ene til Entur og fungerer i hele Norge. Den starter med Fredrikstad bussterminal → Sarpsborg bussterminal som eksempel.
 
-**Status: fase 2**
+**Status: fase 3**
+- **Favoritter:** «☆ Lagre» under søkefeltene lagrer strekningen. Favorittene vises som knapper du trykker på for å bytte strekning (× fjerner).
+- **Installerbar app (PWA):** kan legges på hjemskjermen og åpnes som en egen app. Android/Chrome: knappen «⬇ Installer» øverst, eller menyen → «Installer app». iPhone/Safari: Del → «Legg til på Hjem-skjerm». Appen åpner seg også uten nett (sanntid krever nett).
+- **Varsel før bussen går:** velg en avgang og trykk «Varsle meg» 2, 5 eller 10 min før. Varselet kommer mens appen er åpen eller nylig lagt i bakgrunnen; telefonen kan sette appen på pause etter en stund, så det er ikke en ekte push-tjeneste.
 - Holdeplass-søk med autocomplete (Entur Geocoder)
 - De neste avgangene med linje, nedtelling og forsinkelse ved holdeplassen din (Journey Planner v3)
 - «Bussen er her om 4 min» øverst, og hvor mange stopp unna bussen er
@@ -37,14 +40,16 @@ Slå på GitHub Pages for repoet (Settings → Pages → «Deploy from a branch�
 
 ## Ny versjon
 
-Når `app.js` eller `style.css` endres, øk `APP_VERSION` i `app.js` og tallet i `?v=` i `index.html` (begge steder). Ellers kan mobilen bruke den gamle versjonen fra mellomlageret i opptil 10 minutter. Versjonen vises nede i venstre hjørne av kartet.
+Når `app.js` eller `style.css` endres, øk `APP_VERSION` i `app.js`, tallet i `?v=` i `index.html` (begge steder) og `CACHE` i `sw.js`. Ellers kan mobilen bruke den gamle versjonen fra mellomlageret i opptil 10 minutter. Versjonen vises nede i venstre hjørne av kartet.
 
 ## Filer
 
 - `index.html`: oppsett av siden
 - `style.css`: utseende (lys og mørk modus, mobil først)
+- `sw.js`: service worker (installerbar app, åpner uten nett, varsler)
+- `manifest.webmanifest` og `icons/`: navn og ikoner for hjemskjermen
 - `app.js`: søk, avganger, polling av kjøretøy og kart (Leaflet + OpenStreetMap)
 
 ## Videre
 
-- Fase 3: favoritter, PWA som kan installeres, varsler
+Ideer: «Gå nå»-varsel ut fra gangtid, avvik og innstillinger (SIRI SX), overganger, din posisjon og nærmeste holdeplass, statistikk over forsinkelser, bysykkel/sparkesykkel.

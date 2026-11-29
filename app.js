@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '13';
+const APP_VERSION = '14';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -103,6 +103,7 @@ function vehicleWord(mode) {
   if (mode === 'bus' || mode === 'coach') return 'Bussen';
   if (mode === 'rail') return 'Toget';
   if (mode === 'tram') return 'Trikken';
+  if (mode === 'metro') return 'T-banen';
   if (mode === 'water') return 'Båten';
   return 'Kjøretøyet';
 }
@@ -881,6 +882,7 @@ async function loadTrips() {
     renderTrips();
     drawBuses();
     pollVehicles();
+    checkAlarm();
   } catch (err) {
     if (seq === state.requestSeq) setStatus(`Klarte ikke å hente avganger (${err.message}). Prøver igjen om litt.`);
   }
@@ -971,10 +973,12 @@ function renderTrips() {
           : '',
         el('span', { class: where.cls || null }, where.text),
         delay ? [' · ', el('span', { class: delay.cls }, delay.text)] : '',
+        state.alarm?.journeyId === id ? [' ', el('span', { class: 'tag alarm' }, `🔔 ${state.alarm.minutes} min før`)] : '',
         t.lastStop && !t.departed
           ? el('div', {}, `Siste holdeplass: ${t.lastStop.name}`, t.lastStop.at ? ` (${fmtTime(t.lastStop.at)})` : '')
           : '',
       ),
+      state.selectedJourney === id && !t.cancelled && !t.departed ? alarmControls(t) : '',
     );
   }));
 }
@@ -1155,17 +1159,160 @@ function routeChanged() {
   $('dep-list').replaceChildren();
   $('next').hidden = true;
   drawBuses();
+  renderFavs();
   if (state.from && state.to) {
     saveRoute();
     loadTrips();
     clearInterval(state.tripsTimer);
-    state.tripsTimer = setInterval(() => { if (!document.hidden) loadTrips(); }, TRIPS_REFRESH_MS);
+    state.tripsTimer = setInterval(() => { if (!document.hidden || state.alarm) loadTrips(); }, TRIPS_REFRESH_MS);
     schedulePoll();
     if (live.connected) liveSubscribe(); else liveConnect();
   } else {
     setStatus('Velg Fra og Til for å se avganger og bussene på kartet.');
   }
 }
+
+// ---------- Favoritter ----------
+const FAV_KEY = 'buss-rally:favs';
+const MAX_FAVS = 8;
+
+function loadFavs() {
+  try { const f = JSON.parse(localStorage.getItem(FAV_KEY)); return Array.isArray(f) ? f : []; } catch { return []; }
+}
+function saveFavs(favs) { try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch {} }
+const sameRoute = (f) => f.from?.id === state.from?.id && f.to?.id === state.to?.id;
+
+function renderFavs() {
+  const favs = loadFavs();
+  const isFav = favs.some(sameRoute);
+  const btn = $('fav-toggle');
+  btn.textContent = isFav ? '★ Favoritt' : '☆ Lagre';
+  btn.setAttribute('aria-pressed', String(isFav));
+  btn.title = isFav ? 'Fjern strekningen fra favorittene' : 'Lagre strekningen som favoritt';
+  btn.disabled = !(state.from && state.to);
+  $('fav-list').replaceChildren(...favs.map((f, i) => el('span', { class: `fav-chip${sameRoute(f) ? ' on' : ''}` },
+    el('button', { type: 'button', class: 'fav-go', title: `${f.from.name} → ${f.to.name}`,
+      onclick: () => openFav(f) }, `${f.from.name} → ${f.to.name}`),
+    el('button', { type: 'button', class: 'fav-del', 'aria-label': `Fjern ${f.from.name} → ${f.to.name}`,
+      onclick: () => { const all = loadFavs(); all.splice(i, 1); saveFavs(all); renderFavs(); } }, '×'),
+  )));
+}
+
+function openFav(f) {
+  state.from = f.from;
+  state.to = f.to;
+  $('from').value = f.from.name;
+  $('to').value = f.to.name;
+  routeChanged();
+}
+
+$('fav-toggle').addEventListener('click', () => {
+  if (!state.from || !state.to) return;
+  let favs = loadFavs();
+  if (favs.some(sameRoute)) favs = favs.filter((f) => !sameRoute(f));
+  else favs = [{ from: state.from, to: state.to }, ...favs].slice(0, MAX_FAVS);
+  saveFavs(favs);
+  renderFavs();
+  toast(favs.some(sameRoute) ? 'Lagret som favoritt' : 'Fjernet fra favorittene');
+});
+
+// ---------- Kort melding nederst på skjermen ----------
+let toastTimer = null;
+function toast(text) {
+  let t = document.getElementById('toast');
+  if (!t) { t = el('div', { id: 'toast', class: 'toast', role: 'status', 'aria-live': 'polite' }); document.body.append(t); }
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
+}
+
+// ---------- Varsel før bussen går ----------
+// Virker mens appen er åpen eller nylig lagt i bakgrunnen (telefonen kan sette den på pause etter en stund).
+const ALARM_KEY = 'buss-rally:alarm';
+state.alarm = (() => { try { return JSON.parse(localStorage.getItem(ALARM_KEY)); } catch { return null; } })();
+function saveAlarm() { try { localStorage.setItem(ALARM_KEY, JSON.stringify(state.alarm)); } catch {} }
+
+function alarmControls(t) {
+  const current = state.alarm?.journeyId === t.journeyId ? state.alarm.minutes : 0;
+  const denied = 'Notification' in window && Notification.permission === 'denied';
+  return el('div', { class: 'alarm-row', onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() },
+    el('span', { class: 'alarm-label' }, '🔔 Varsle meg'),
+    [0, 2, 5, 10].map((m) => el('button', {
+      type: 'button', class: `alarm-opt${m === current ? ' on' : ''}`, 'aria-pressed': String(m === current),
+      onclick: () => setAlarm(t, m),
+    }, m === 0 ? 'Av' : `${m} min før`)),
+    denied ? el('small', { class: 'alarm-note' }, 'Varsler er blokkert i nettleseren. Du får beskjed i appen i stedet.') : '',
+  );
+}
+
+async function setAlarm(t, minutes) {
+  if (!minutes) {
+    state.alarm = null; saveAlarm(); renderTrips();
+    toast('Varselet er slått av');
+    return;
+  }
+  if ('Notification' in window && Notification.permission === 'default') {
+    try { await Notification.requestPermission(); } catch {}
+  }
+  state.alarm = { journeyId: t.journeyId, minutes, line: t.line, from: state.from?.name, set: Date.now() };
+  saveAlarm();
+  renderTrips();
+  toast(`Du får varsel ${minutes} min før linje ${t.line} går (kl. ${fmtTime(t.departs)})`);
+  checkAlarm();
+}
+
+function checkAlarm() {
+  const a = state.alarm;
+  if (!a) return;
+  const t = tripForJourney(a.journeyId);
+  if (!t) {
+    if (Date.now() - a.set > 3 * 3600e3) { state.alarm = null; saveAlarm(); } // gammelt varsel
+    return;
+  }
+  const done = () => { state.alarm = null; saveAlarm(); renderTrips(); };
+  if (t.cancelled) {
+    notify(`Linje ${a.line} er innstilt`, `Avgangen fra ${a.from} kl. ${fmtTime(t.aimed)} går ikke.`);
+    return done();
+  }
+  const m = minutesUntil(t.departs);
+  if (m > a.minutes) return;
+  const delay = t.realtime ? fmtDelay(t.delaySec) : null;
+  notify(m <= 0 ? `Linje ${a.line} går nå` : `Linje ${a.line} går om ${m} min`,
+    `Fra ${a.from} kl. ${fmtTime(t.departs)}${delay && delay.cls === 'late' ? ` (${delay.text})` : ''}. ${whereIsIt(t).text}.`);
+  done();
+}
+
+async function notify(title, body) {
+  toast(`${title}. ${body}`);
+  try { navigator.vibrate?.([200, 100, 200]); } catch {}
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const opts = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'buss-rally-alarm', renotify: true };
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) { await reg.showNotification(title, opts); return; }
+  } catch {}
+  try { new Notification(title, opts); } catch {}
+}
+
+// ---------- Installer som app (PWA) ----------
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install').hidden = false;
+});
+$('install').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  try { await installPrompt.userChoice; } catch {}
+  installPrompt = null;
+  $('install').hidden = true;
+});
+window.addEventListener('appinstalled', () => { $('install').hidden = true; toast('Buss-rally er installert'); });
 
 // ---------- Tema: Auto (følger telefonen) → Mørk → Lys ----------
 const THEMES = ['auto', 'dark', 'light'];
@@ -1214,7 +1361,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Oppdater nedtellingen hvert 15. sekund uten å hente på nytt.
-setInterval(() => { if (state.trips.length && !document.hidden) renderTrips(); }, 15000);
+setInterval(() => { checkAlarm(); if (state.trips.length && !document.hidden) renderTrips(); }, 15000);
 
 // Start med sist brukte strekning, ellers Fredrikstad → Sarpsborg som eksempel.
 const initial = loadRoute() || DEFAULT_ROUTE;
