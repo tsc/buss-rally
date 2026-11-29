@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '7';
+const APP_VERSION = '8';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -161,34 +161,41 @@ const LINE = {
   casing: '#ffffff',    // hvit kant under linjene så de synes på kartet
 };
 
-// Forklaring på linjene, øverst til høyre. Trykk for å skjule/vise.
-const legendControl = L.control({ position: 'topright' });
-legendControl.onAdd = () => {
-  const row = (cls, text) => el('div', { class: 'legend-row' }, el('span', { class: `legend-line ${cls}` }), text);
-  const body = el('div', { class: 'legend-body' },
-    row('trip', 'Din tur'),
-    row('approach', 'Busser på vei hit'),
-    row('selected', 'Valgt buss på vei hit'),
-    row('planned', 'Valgt buss, etter rutetid'));
-  const title = el('div', { class: 'legend-title' });
-  const div = el('div', { class: 'legend', role: 'button', tabindex: '0', title: 'Trykk for å skjule eller vise forklaringen' },
-    title, body);
-  // Lukket som standard, så den ikke dekker kartet. Valget huskes.
-  let open = false;
-  try { open = localStorage.getItem('buss-rally:legend') === 'open'; } catch {}
-  const show = () => { body.hidden = !open; title.textContent = open ? 'Linjer ▾' : 'Linjer ▸'; div.setAttribute('aria-expanded', String(open)); };
-  show();
-  const toggle = () => {
-    open = !open;
+// Forklaringer øverst til høyre («Linjer ▸» og «Busser ▸»). Trykk for å vise/skjule.
+// Lukket som standard, så de ikke dekker kartet. Valget huskes per forklaring.
+function addLegend(key, label, rows) {
+  const control = L.control({ position: 'topright' });
+  control.onAdd = () => {
+    const body = el('div', { class: 'legend-body' }, rows);
+    const title = el('div', { class: 'legend-title' });
+    const div = el('div', { class: 'legend', role: 'button', tabindex: '0', title: 'Trykk for å skjule eller vise forklaringen' },
+      title, body);
+    let open = false;
+    try { open = localStorage.getItem(`buss-rally:legend-${key}`) === 'open'; } catch {}
+    const show = () => { body.hidden = !open; title.textContent = `${label} ${open ? '▾' : '▸'}`; div.setAttribute('aria-expanded', String(open)); };
     show();
-    try { localStorage.setItem('buss-rally:legend', open ? 'open' : 'closed'); } catch {}
+    const toggle = () => {
+      open = !open;
+      show();
+      try { localStorage.setItem(`buss-rally:legend-${key}`, open ? 'open' : 'closed'); } catch {}
+    };
+    div.addEventListener('click', toggle);
+    div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    L.DomEvent.disableClickPropagation(div);
+    L.DomEvent.disableScrollPropagation(div);
+    return div;
   };
-  div.addEventListener('click', toggle);
-  div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
-  L.DomEvent.disableClickPropagation(div);
-  return div;
-};
-legendControl.addTo(map);
+  control.addTo(map);
+}
+
+const lineRow = (cls, text) => el('div', { class: 'legend-row' }, el('span', { class: `legend-line ${cls}` }), text);
+addLegend('lines', 'Linjer', [
+  lineRow('trip', 'Din tur'),
+  lineRow('approach', 'Busser på vei hit'),
+  lineRow('selected', 'Valgt buss på vei hit'),
+  lineRow('planned', 'Valgt buss, etter rutetid'),
+]);
+// «Busser»-forklaringen legges til etter at markørene er definert (se busMarkerEl).
 
 // Tegner en linje med hvit kant under, så den skiller seg fra veiene på kartet.
 function casedLine(points, style, layer) {
@@ -240,18 +247,50 @@ function drawRoute() {
   }
 }
 
-function busIcon(code, bearing, cls, shift = 0) {
+// Små SVG-merker i hjørnet av bussikonet (ikke emoji, så de ser like ut overalt).
+const BADGE_SVG = {
+  sleep: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 3.5h3.5l-3.5 4h3.5"/><path d="M7 1.5h3.5l-3.5 4h3.5"/></svg>',
+  plan: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="6" cy="6" r="4.6"/><path d="M6 3.4V6l1.8 1.2"/></svg>',
+  bell: '<svg viewBox="0 0 12 12" fill="currentColor"><path d="M6 1.2c-1.9 0-3.2 1.4-3.2 3.3v2.2L1.8 8.3h8.4L9.2 6.7V4.5C9.2 2.6 7.9 1.2 6 1.2Z"/><circle cx="6" cy="9.9" r="1.2"/></svg>',
+};
+
+// o = { code, bearing, cls, status: 'est'|'sleep'|'plan'|'bell'|null, delayMin }
+function busMarkerEl(o) {
   const html = document.createElement('div');
-  html.className = `bus-marker ${cls}`;
-  if (bearing != null) {
+  html.className = `bus-marker ${o.cls || ''}${o.status === 'bell' ? ' atstop' : ''}`;
+  if (o.bearing != null) {
     const arrow = el('div', { class: 'arrow' });
-    arrow.style.transform = `rotate(${bearing}deg)`;
+    arrow.style.transform = `rotate(${o.bearing}deg)`;
     html.append(arrow);
   }
-  html.append(el('div', { class: 'num' }, code));
-  // shift flytter markøren mot høyre når flere busser står på samme sted.
-  return L.divIcon({ className: 'bus-icon', html, iconSize: [34, 34], iconAnchor: [17 - shift, 17] });
+  html.append(el('div', { class: 'num' }, o.code));
+  if (o.status === 'est') {
+    html.append(el('div', { class: 'mbadge tr b-est', title: 'Omtrentlig posisjon' }, '≈'));
+  } else if (o.status) {
+    const b = el('div', { class: `mbadge tr b-${o.status}` });
+    b.innerHTML = BADGE_SVG[o.status]; // fast, egen SVG-tekst
+    html.append(b);
+  }
+  if (o.delayMin >= 1) html.append(el('div', { class: 'mbadge br b-late' }, `+${o.delayMin}`));
+  return html;
 }
+
+function busIcon(o, shift = 0) {
+  // shift flytter markøren mot høyre når flere busser står på samme sted.
+  return L.divIcon({ className: 'bus-icon', html: busMarkerEl(o), iconSize: [34, 34], iconAnchor: [17 - shift, 17] });
+}
+
+const iconRow = (o, text) => el('div', { class: 'legend-row' }, el('span', { class: 'legend-icon' }, busMarkerEl(o)), text);
+addLegend('buses', 'Busser', [
+  iconRow({ code: '2N', bearing: 40, cls: 'mine' }, 'Live GPS-posisjon'),
+  iconRow({ code: '1N', cls: 'mine estimated', status: 'est' }, 'Omtrentlig (siste holdeplass)'),
+  iconRow({ code: '12N', cls: 'mine sleep', status: 'sleep' }, 'Ikke startet ennå («sover»)'),
+  iconRow({ code: '11N', cls: 'mine estimated planned', status: 'plan' }, 'Etter rutetid (ingen sanntid)'),
+  iconRow({ code: '2N', cls: 'mine', status: 'bell' }, 'Ved holdeplassen din nå'),
+  iconRow({ code: '1N', cls: 'mine', delayMin: 5 }, 'Forsinket (minutter)'),
+  iconRow({ code: '2N', cls: 'selected' }, 'Valgt buss'),
+  iconRow({ code: '2N', cls: 'other' }, 'Annen buss på samme linje'),
+]);
 
 function tripForJourney(id) {
   return state.trips.find((t) => t.journeyId === id) || null;
@@ -345,16 +384,27 @@ function estimatedBuses() {
   return out;
 }
 
+const SLEEP_SHOW_MIN = 20; // vis «sovende» busser som starter innen så mange minutter
+
+// Forsinkelse i hele minutter for merket: ved holdeplassen din hvis vi har sanntid, ellers bussens nå-forsinkelse.
+function delayMinutes(t, v) {
+  const sec = t?.realtime ? t.delaySec : v?.delay;
+  return sec == null ? 0 : Math.round(sec / 60);
+}
+
+const atMyStop = (t) => Boolean(t && !t.departed && !t.cancelled && t.stopsAway === 0);
+
 function drawBuses() {
   const items = [];
   for (const v of state.vehicles.values()) {
     if (!v.location) continue;
     const kind = journeyClass(v.serviceJourney?.id);
+    const t = tripForJourney(v.serviceJourney?.id);
     items.push({
       key: v.vehicleId, kind,
       pos: [v.location.latitude, v.location.longitude],
-      code: v.line?.publicCode ?? '?',
-      icon: busIcon(v.line?.publicCode ?? '?', v.bearing, kind),
+      icon: { code: v.line?.publicCode ?? '?', bearing: v.bearing, cls: kind,
+        status: atMyStop(t) ? 'bell' : null, delayMin: t || kind === 'other' ? delayMinutes(t, v) : 0 },
       popup: busPopup(v),
     });
   }
@@ -363,22 +413,28 @@ function drawBuses() {
     items.push({
       key: `est:${t.journeyId}`, kind,
       pos: [t.lastStop.lat, t.lastStop.lon],
-      cls: `${kind} estimated`, code: t.line,
+      icon: { code: t.line, cls: `${kind} estimated`, status: atMyStop(t) ? 'bell' : 'est', delayMin: delayMinutes(t) },
       popup: estimatedPopup(t),
     });
   }
-  // Valgt avgang uten sanntid: vis den der den skal være etter rutetabellen.
-  const sel = tripForJourney(state.selectedJourney);
-  if (sel && !sel.cancelled && !sel.departed && !busPosition(sel, false)) {
-    const p = plannedPosition(sel);
-    if (p) {
-      items.push({
-        key: `est:${sel.journeyId}`, kind: 'selected',
-        pos: [p.lat, p.lon],
-        cls: 'selected estimated planned', code: sel.line,
-        popup: plannedPopup(sel, p),
-      });
-    }
+  // Avganger uten posisjon: «sover» ved startholdeplassen hvis de starter snart,
+  // og den valgte vises alltid (etter rutetid hvis den skulle ha startet).
+  for (const t of state.trips) {
+    if (t.cancelled || t.departed || busPosition(t, false)) continue;
+    const p = plannedPosition(t);
+    if (!p) continue;
+    const selected = t.journeyId === state.selectedJourney;
+    const soon = !p.started && p.time && minutesUntil(p.time) <= SLEEP_SHOW_MIN;
+    if (!selected && !soon) continue;
+    const kind = journeyClass(t.journeyId);
+    items.push({
+      key: `est:${t.journeyId}`, kind,
+      pos: [p.lat, p.lon],
+      icon: p.started
+        ? { code: t.line, cls: `${kind} estimated planned`, status: 'plan' }
+        : { code: t.line, cls: `${kind} sleep`, status: 'sleep' },
+      popup: plannedPopup(t, p),
+    });
   }
 
   // Flere busser på samme sted (samme holdeplass): legg dem ved siden av hverandre.
@@ -387,8 +443,8 @@ function drawBuses() {
     const k = `${it.pos[0].toFixed(4)},${it.pos[1].toFixed(4)}`;
     const n = stacked.get(k) || 0;
     stacked.set(k, n + 1);
-    if (!it.icon) it.icon = busIcon(it.code, null, it.cls, n * 26);
-    else if (n) it.icon = busIcon(it.code ?? '?', null, it.kind, n * 26);
+    it.shift = n * 26;
+    if (n) it.icon = { ...it.icon, bearing: null }; // pila gir ikke mening når de står side om side
   }
 
   const seen = new Set();
@@ -402,7 +458,9 @@ function drawBuses() {
     } else {
       m.setLatLng(it.pos);
     }
-    m.setIcon(it.icon);
+    // Lag nytt ikon bare når det har endret seg (ellers starter animasjoner på nytt hele tiden).
+    const sig = JSON.stringify([it.icon, it.shift]);
+    if (m._sig !== sig) { m.setIcon(busIcon(it.icon, it.shift)); m._sig = sig; }
     m.setZIndexOffset(it.kind === 'selected' ? 1000 : it.kind === 'mine' ? 600 : 0);
     m.setPopupContent(it.popup);
   }
