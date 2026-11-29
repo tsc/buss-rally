@@ -142,6 +142,7 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 }).addTo(map);
 
 const routeLayer = L.layerGroup().addTo(map);
+const approachLayer = L.layerGroup().addTo(map);
 const stopLayer = L.layerGroup().addTo(map);
 const busLayer = L.layerGroup().addTo(map);
 const busMarkers = new Map();
@@ -296,6 +297,70 @@ function drawBuses() {
   for (const [id, m] of busMarkers) {
     if (!seen.has(id)) { busLayer.removeLayer(m); busMarkers.delete(id); }
   }
+  drawApproaches();
+}
+
+// ---------- Bussenes vei fram til holdeplassen din ----------
+const shapeCache = new Map(); // kodet polyline -> punkter
+
+function journeyPoints(t) {
+  if (!t.journeyShape) return null;
+  let pts = shapeCache.get(t.journeyShape);
+  if (!pts) { pts = decodePolyline(t.journeyShape); shapeCache.set(t.journeyShape, pts); }
+  return pts;
+}
+
+// Nærmeste punkt på linjen, søkt fra og med index `from`.
+function nearestIndex(pts, lat, lon, from = 0) {
+  const k = Math.cos((lat * Math.PI) / 180);
+  let best = -1, bestD = Infinity;
+  for (let i = from; i < pts.length; i++) {
+    const dy = pts[i][0] - lat, dx = (pts[i][1] - lon) * k;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+// Hvor er bussen nå? GPS hvis vi har det, ellers siste passerte holdeplass.
+function busPosition(t) {
+  const v = vehicleForJourney(t.journeyId);
+  if (v?.location) return { lat: v.location.latitude, lon: v.location.longitude, gps: true };
+  if (t.lastStop) return { lat: t.lastStop.lat, lon: t.lastStop.lon, gps: false };
+  return null;
+}
+
+// Biten av bussturen fra der bussen er nå til holdeplassen din.
+function approachPath(t) {
+  if (t.cancelled || t.departed || !t.myStop) return null;
+  const pts = journeyPoints(t);
+  const pos = busPosition(t);
+  if (!pts || !pos) return null;
+  // Holdeplassen din ligger etter siste passerte stopp i mønsteret, så søk etter bussen først.
+  const iBus = nearestIndex(pts, pos.lat, pos.lon);
+  const iStop = nearestIndex(pts, t.myStop.lat, t.myStop.lon, iBus);
+  if (iBus < 0 || iStop <= iBus) return null;
+  return [[pos.lat, pos.lon], ...pts.slice(iBus + 1, iStop + 1), [t.myStop.lat, t.myStop.lon]];
+}
+
+function drawApproaches() {
+  approachLayer.clearLayers();
+  const sel = state.selectedJourney;
+  const route = cssVar('--route') || '#0f5c4d';
+  // Tegn den valgte sist, så den ligger øverst.
+  const trips = [...state.trips].sort((a, b) => (a.journeyId === sel) - (b.journeyId === sel));
+  for (const t of trips) {
+    const path = approachPath(t);
+    if (!path) continue;
+    const selected = t.journeyId === sel;
+    const line = L.polyline(path, selected
+      ? { color: '#e0a100', weight: 6, opacity: 0.95 }
+      : { color: route, weight: 3, opacity: 0.55, dashArray: '6 7' });
+    const stops = t.stopsAway > 0 ? `, ${t.stopsAway} stopp unna` : '';
+    line.bindTooltip(`Linje ${t.line} på vei hit${stops} (${fmtMinutes(t.departs)})`, { sticky: true });
+    line.on('click', () => selectJourney(t.journeyId));
+    line.addTo(approachLayer);
+  }
 }
 
 // Samler opp oppdateringer fra abonnementet så vi ikke tegner om for hver enkelt buss.
@@ -387,7 +452,7 @@ query ($from: String!, $to: String!) {
         fromPlace { name }
         toPlace { name }
         line { id publicCode }
-        serviceJourney { id }
+        serviceJourney { id pointsOnLink { points } }
         pointsOnLink { points }
         fromEstimatedCall {
           stopPositionInPattern
@@ -455,6 +520,8 @@ function toTrip(p) {
     departed: Boolean(myCall?.actualDepartureTime),
     lastStop,
     nextStop,
+    myStop: myCall?.quay?.latitude != null ? { lat: myCall.quay.latitude, lon: myCall.quay.longitude } : null,
+    journeyShape: first.serviceJourney.pointsOnLink?.points || null,
     line: first.line?.publicCode ?? '?',
     destination: call.destinationDisplay?.frontText || first.toPlace.name,
   };
@@ -584,10 +651,12 @@ function selectJourney(id) {
   if (!state.selectedJourney) return;
   const bus = vehicleForJourney(state.selectedJourney);
   const m = busMarkers.get(bus ? bus.vehicleId : `est:${state.selectedJourney}`);
-  if (m) {
-    map.setView(m.getLatLng(), Math.max(map.getZoom(), 14));
-    m.openPopup();
-  }
+  const t = tripForJourney(state.selectedJourney);
+  const path = t && approachPath(t);
+  // Vis hele veien bussen har igjen til holdeplassen din, ellers bare bussen.
+  if (path && path.length > 1) map.fitBounds(path, { padding: [50, 50], maxZoom: 15 });
+  else if (m) map.setView(m.getLatLng(), Math.max(map.getZoom(), 14));
+  if (m) m.openPopup();
 }
 
 // ---------- Kjøretøyposisjoner ----------
