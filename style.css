@@ -10,24 +10,52 @@
   --ok: #1d7a3a;
   --route: #0f5c4d;
   --next-bg: #e3f0ec;
+  --casing: #ffffff;           /* kant under linjene på kartet */
+  --map-filter: none;          /* kartflisene */
+  --ctrl-bg: #ffffff;          /* knapper og forklaringer på kartet */
+  --ctrl-fg: #16201e;
+  --ctrl-muted: #5d6b68;
+  --ctrl-border: rgba(0, 0, 0, .2);
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
+/* Mørk modus: følger telefonen (Auto), eller valgt med knappen øverst (data-theme). */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0f1514;
-    --panel: #172120;
-    --fg: #e6eeec;
-    --muted: #9aaba7;
-    --line: #2a3735;
-    --accent: #3fb59a;
-    --accent-fg: #0b1513;
-    --late: #ff8a65;
-    --ok: #6fd08c;
-    --route: #3fb59a;
-    --next-bg: #1d2e2b;
+  :root:not([data-theme="light"]) {
+    --bg: #0f1514; --panel: #172120; --fg: #e6eeec; --muted: #9aaba7; --line: #2a3735;
+    --accent: #3fb59a; --accent-fg: #0b1513; --late: #ff8a65; --ok: #6fd08c;
+    --route: #3fb59a; --next-bg: #1d2e2b;
+    --casing: #0d1312;
+    --map-filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6);
+    --ctrl-bg: #1e2a28; --ctrl-fg: #e6eeec; --ctrl-muted: #9aaba7; --ctrl-border: rgba(255, 255, 255, .18);
     color-scheme: dark;
   }
 }
+:root[data-theme="dark"] {
+  --bg: #0f1514; --panel: #172120; --fg: #e6eeec; --muted: #9aaba7; --line: #2a3735;
+  --accent: #3fb59a; --accent-fg: #0b1513; --late: #ff8a65; --ok: #6fd08c;
+  --route: #3fb59a; --next-bg: #1d2e2b;
+  --casing: #0d1312;
+  --map-filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6);
+  --ctrl-bg: #1e2a28; --ctrl-fg: #e6eeec; --ctrl-muted: #9aaba7; --ctrl-border: rgba(255, 255, 255, .18);
+  color-scheme: dark;
+}
+
+/* Mørkt kart: snu fargene på kartflisene (linjer og markører påvirkes ikke). */
+.leaflet-tile-pane { filter: var(--map-filter); }
+#map { background: var(--bg); }
+/* Kanten under rutelinjene følger temaet (CSS vinner over SVG-attributtet). */
+path.line-casing { stroke: var(--casing); }
+/* Leaflets egne knapper og kreditering */
+.leaflet-bar a, .leaflet-bar a:hover { background: var(--ctrl-bg); color: var(--ctrl-fg); border-bottom-color: var(--ctrl-border); }
+.leaflet-control-attribution { background: color-mix(in srgb, var(--ctrl-bg) 85%, transparent) !important; color: var(--ctrl-muted); }
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--ctrl-bg); color: var(--ctrl-fg); }
+
+.theme-toggle {
+  min-height: 34px; padding: 4px 10px; font-size: 0.85rem;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.head-row h1 { margin: 0; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -176,12 +204,12 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 
 /* Forklaring på linjene. Kartet er alltid lyst, så faste farger her. */
 .legend {
-  background: rgba(255, 255, 255, 0.94); color: #16201e;
+  background: var(--ctrl-bg); color: var(--ctrl-fg);
   border-radius: 8px; padding: 4px 8px;
   box-shadow: 0 1px 5px rgba(0,0,0,.3);
   font: 11px/1.35 var(--font); cursor: pointer;
 }
-.legend-title { font-weight: 700; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #5d6b68; }
+.legend-title { font-weight: 700; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ctrl-muted); }
 .legend-body { margin-top: 3px; display: grid; gap: 3px; }
 .legend-row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .legend-line { display: inline-block; width: 20px; height: 0; border-top-width: 4px; border-top-style: solid; border-radius: 2px; }
@@ -221,7 +249,7 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .stops-toggle {
   display: inline-flex; align-items: center; gap: 6px;
   min-height: 32px; padding: 4px 9px;
-  background: #fff; color: #16201e; border: 2px solid rgba(0,0,0,.2); border-radius: 6px;
+  background: var(--ctrl-bg); color: var(--ctrl-fg); border: 2px solid var(--ctrl-border); border-radius: 6px;
   font: 600 12px/1 var(--font); box-shadow: none; background-clip: padding-box;
 }
 .stops-toggle.on { background: #0b7a5c; color: #fff; border-color: #0b7a5c; }

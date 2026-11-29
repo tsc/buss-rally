@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -201,7 +201,7 @@ addLegend('lines', 'Linjer', [
 // Tegner en linje med hvit kant under, så den skiller seg fra veiene på kartet.
 function casedLine(points, style, layer) {
   L.polyline(points, {
-    color: LINE.casing, weight: style.weight + 4, opacity: style.casingOpacity ?? 0.9, interactive: false,
+    color: LINE.casing, weight: style.weight + 4, opacity: style.casingOpacity ?? 0.9, interactive: false, className: 'line-casing',
   }).addTo(layer);
   return L.polyline(points, style).addTo(layer);
 }
@@ -1104,6 +1104,36 @@ function routeChanged() {
     setStatus('Velg Fra og Til for å se avganger og bussene på kartet.');
   }
 }
+
+// ---------- Tema: Auto (følger telefonen) → Mørk → Lys ----------
+const THEMES = ['auto', 'dark', 'light'];
+const THEME_LABEL = { auto: '◐ Auto', dark: '☾ Mørk', light: '☀ Lys' };
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+function currentTheme() {
+  let t = 'auto';
+  try { t = localStorage.getItem('buss-rally:theme') || 'auto'; } catch {}
+  return THEMES.includes(t) ? t : 'auto';
+}
+
+function applyTheme(t) {
+  if (t === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'auto' && darkQuery.matches);
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#172120' : '#0f5c4d');
+  const btn = $('theme');
+  btn.textContent = THEME_LABEL[t];
+  btn.title = t === 'auto' ? 'Følger telefonens innstilling. Trykk for å bytte.' : 'Trykk for å bytte tema';
+  drawRoute(); // rutelinjen bruker temafarge
+}
+
+$('theme').addEventListener('click', () => {
+  const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
+  try { localStorage.setItem('buss-rally:theme', next); } catch {}
+  applyTheme(next);
+});
+darkQuery.addEventListener('change', () => { if (currentTheme() === 'auto') applyTheme('auto'); });
+applyTheme(currentTheme());
 
 setupAutocomplete('from', 'from-list', (s) => { state.from = s; routeChanged(); if (!state.to) $('to').focus(); });
 setupAutocomplete('to', 'to-list', (s) => { state.to = s; routeChanged(); });
