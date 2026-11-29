@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -235,7 +235,7 @@ function drawStops() {
 // Tegner ruten for valgt avgang, eller den første avgangen hvis ingen er valgt.
 function drawRoute() {
   routeLayer.clearLayers();
-  const trip = state.trips.find((t) => t.journeyId === state.selectedJourney) || state.trips[0];
+  const trip = displayTrip();
   if (!trip) return;
   for (const leg of trip.legs) {
     const enc = leg.pointsOnLink?.points;
@@ -426,7 +426,7 @@ function drawBuses() {
     if (!p) continue;
     const selected = t.journeyId === state.selectedJourney;
     const soon = !p.started && p.time && minutesUntil(p.time) <= SLEEP_SHOW_MIN;
-    if (!selected && !soon) continue;
+    if (!selected && !soon && t !== displayTrip()) continue;
     const kind = journeyClass(t.journeyId);
     items.push({
       key: `est:${t.journeyId}`, kind,
@@ -481,11 +481,11 @@ function journeyPoints(t) {
   return pts;
 }
 
-// Nærmeste punkt på linjen, søkt fra og med index `from`.
-function nearestIndex(pts, lat, lon, from = 0) {
+// Nærmeste punkt på linjen, søkt fra og med index `from` til og med `to`.
+function nearestIndex(pts, lat, lon, from = 0, to = pts.length - 1) {
   const k = Math.cos((lat * Math.PI) / 180);
   let best = -1, bestD = Infinity;
-  for (let i = from; i < pts.length; i++) {
+  for (let i = Math.max(0, from); i <= to && i < pts.length; i++) {
     const dy = pts[i][0] - lat, dx = (pts[i][1] - lon) * k;
     const d = dx * dx + dy * dy;
     if (d < bestD) { bestD = d; best = i; }
@@ -495,7 +495,7 @@ function nearestIndex(pts, lat, lon, from = 0) {
 
 // Hvor er bussen nå? GPS hvis vi har det, ellers siste passerte holdeplass.
 // Med usePlanned (bare for valgt avgang): faller tilbake til rutetid.
-function busPosition(t, usePlanned = t.journeyId === state.selectedJourney) {
+function busPosition(t, usePlanned = t.journeyId === displayTrip()?.journeyId) {
   const v = vehicleForJourney(t.journeyId);
   if (v?.location) return { lat: v.location.latitude, lon: v.location.longitude, gps: true };
   if (t.lastStop) return { lat: t.lastStop.lat, lon: t.lastStop.lon, gps: false };
@@ -507,16 +507,42 @@ function busPosition(t, usePlanned = t.journeyId === state.selectedJourney) {
 }
 
 // Biten av bussturen fra der bussen er nå til holdeplassen din.
+// Holdeplassnummeret (i bussens stoppmønster) bussen sist har passert, eller -1 før første.
+function approachStart(t, usePlanned) {
+  const pos = busPosition(t, usePlanned);
+  if (pos?.planned) { const p = plannedPosition(t); if (p) return t.myPos - p.stopsAway; }
+  return t.lastPassed ?? -1;
+}
+
 function approachPath(t) {
   if (t.cancelled || t.departed || !t.myStop) return null;
-  const pts = journeyPoints(t);
   const pos = busPosition(t);
-  if (!pts || !pos) return null;
-  // Holdeplassen din ligger etter siste passerte stopp i mønsteret, så søk etter bussen først.
-  const iBus = nearestIndex(pts, pos.lat, pos.lon);
-  const iStop = nearestIndex(pts, t.myStop.lat, t.myStop.lon, iBus);
-  if (iBus < 0 || iStop <= iBus) return null;
-  return [[pos.lat, pos.lon], ...pts.slice(iBus + 1, iStop + 1), [t.myStop.lat, t.myStop.lon]];
+  if (!pos) return null;
+  const start = approachStart(t);
+  const pts = journeyPoints(t);
+  if (pts && pts.length > 1) {
+    // Forankre søket ved siste passerte holdeplass, og let etter bussen bare mellom den og
+    // holdeplassen din. Da blir ikke GPS-støy eller ruter som går i sløyfe tolket feil.
+    const anchor = t.calls.find((c) => c.stopPositionInPattern === start && c.quay?.latitude != null);
+    const iAnchor = anchor ? nearestIndex(pts, anchor.quay.latitude, anchor.quay.longitude) : 0;
+    const iStop = nearestIndex(pts, t.myStop.lat, t.myStop.lon, iAnchor);
+    if (iStop >= 0) {
+      const iBus = nearestIndex(pts, pos.lat, pos.lon, iAnchor, iStop);
+      const middle = iBus >= 0 && iBus < iStop ? pts.slice(iBus + 1, iStop + 1) : [];
+      return [[pos.lat, pos.lon], ...middle, [t.myStop.lat, t.myStop.lon]];
+    }
+  }
+  // Uten linjeføring: rette streker mellom holdeplassene.
+  const via = t.calls.filter((c) => c.stopPositionInPattern > start && c.stopPositionInPattern < t.myPos && c.quay?.latitude != null)
+    .map((c) => [c.quay.latitude, c.quay.longitude]);
+  return [[pos.lat, pos.lon], ...via, [t.myStop.lat, t.myStop.lon]];
+}
+
+// Avgangen som vises når ingen er valgt: den første som ikke har gått fra holdeplassen din.
+function displayTrip() {
+  return tripForJourney(state.selectedJourney)
+    || state.trips.find((t) => !t.departed && !t.cancelled)
+    || state.trips[0] || null;
 }
 
 function drawApproaches() {
@@ -535,7 +561,9 @@ function drawApproaches() {
       ? (planned
         ? { color: LINE.selected, weight: 6, opacity: 1, dashArray: '3 9', lineCap: 'round' }
         : { color: LINE.selected, weight: 7, opacity: 1 })
-      : { color: LINE.approach, weight: dim ? 4 : 5, opacity: dim ? 0.35 : 1, casingOpacity: dim ? 0.3 : 0.9, dashArray: '12 9', lineCap: 'butt' };
+      : planned
+        ? { color: LINE.approach, weight: 5, opacity: dim ? 0.35 : 1, casingOpacity: dim ? 0.3 : 0.9, dashArray: '3 9', lineCap: 'round' }
+        : { color: LINE.approach, weight: dim ? 4 : 5, opacity: dim ? 0.35 : 1, casingOpacity: dim ? 0.3 : 0.9, dashArray: '12 9', lineCap: 'butt' };
     const line = casedLine(path, style, approachLayer);
     const stops = t.stopsAway > 0 ? `, ${t.stopsAway} stopp unna` : '';
     line.bindTooltip(planned
@@ -554,11 +582,10 @@ if (showRouteStops) routeStopsLayer.addTo(map);
 let routeStopsSig = '';
 
 // Holdeplassene bussen har igjen før den kommer til deg (valgt avgang, ellers den første).
+// Uavhengig av om linja kan tegnes: bruker holdeplassdataene direkte, og rutetid hvis vi mangler posisjon.
 function approachStops(t) {
-  if (!approachPath(t)) return [];
-  const pos = busPosition(t);
-  let start = t.lastPassed;
-  if (pos?.planned) { const p = plannedPosition(t); start = p ? t.myPos - p.stopsAway : start; }
+  if (t.cancelled || t.departed || t.myPos == null) return [];
+  const start = approachStart(t, true);
   return t.calls.filter((c) => c.stopPositionInPattern > start && c.stopPositionInPattern < t.myPos && c.quay?.latitude != null);
 }
 
@@ -569,7 +596,7 @@ function stopTime(c) {
 
 function drawRouteStops() {
   if (!showRouteStops) { routeStopsLayer.clearLayers(); routeStopsSig = ''; return; }
-  const trip = tripForJourney(state.selectedJourney) || state.trips[0];
+  const trip = displayTrip();
   if (!trip) { routeStopsLayer.clearLayers(); routeStopsSig = ''; return; }
   const before = approachStops(trip);
   const mine = trip.tripStops.filter((c) => c.role === 'via');
