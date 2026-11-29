@@ -1,7 +1,7 @@
 'use strict';
 
 // ---------- Oppsett ----------
-const CLIENT_NAME = 'buss-rally';
+const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
 const JOURNEY_PLANNER = 'https://api.entur.io/journey-planner/v3/graphql';

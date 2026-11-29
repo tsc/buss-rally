@@ -18,7 +18,7 @@ python3 -m http.server 8000
 # åpne http://localhost:8000
 ```
 
-Alle kall går direkte fra nettleseren til `api.entur.io` med headeren `ET-Client-Name: buss-rally`.
+Alle kall går direkte fra nettleseren til `api.entur.io` med headeren `ET-Client-Name: rally-bussapp`.
 
 ## På mobilen
 
