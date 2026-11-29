@@ -51,10 +51,10 @@ path.line-casing { stroke: var(--casing); }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--ctrl-bg); color: var(--ctrl-fg); }
 
 .theme-toggle {
-  min-height: 34px; padding: 4px 10px; font-size: 0.85rem;
+  min-height: 30px; padding: 2px 9px; font-size: 0.8rem;
   display: inline-flex; align-items: center; gap: 6px;
 }
-.head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .head-row h1 { margin: 0; }
 
 * { box-sizing: border-box; }
@@ -72,14 +72,14 @@ body {
 .panel { background: var(--panel); }
 
 header.panel {
-  padding: 10px max(16px, env(safe-area-inset-left, 0px)) 12px max(16px, env(safe-area-inset-right, 0px));
+  padding: 8px max(16px, env(safe-area-inset-left, 0px)) 8px max(16px, env(safe-area-inset-right, 0px));
   border-bottom: 1px solid var(--line);
   z-index: 1000;
 }
 h1 { margin: 0 0 8px; font-size: 1.15rem; letter-spacing: 0.01em; color: var(--accent); }
 h2 { margin: 0; font-size: 1rem; }
 
-#search { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; gap: 6px 8px; }
+#search { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; gap: 4px 8px; }
 #search .field:nth-of-type(1) { grid-column: 1; grid-row: 1; }
 #search .field:nth-of-type(2) { grid-column: 1; grid-row: 2; }
 .swap { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
@@ -89,7 +89,7 @@ h2 { margin: 0; font-size: 1rem; }
 .field input {
   flex: 1; min-width: 0;
   font: inherit; font-size: 16px; /* hindrer zoom på iOS */
-  padding: 9px 10px;
+  padding: 6px 10px;
   border: 1px solid var(--line); border-radius: 8px;
   background: var(--bg); color: var(--fg);
 }
@@ -115,10 +115,10 @@ button:focus-visible { outline: 2px solid var(--accent); }
 .suggestions li:hover, .suggestions li[aria-selected="true"] { background: var(--bg); }
 
 main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-#map { flex: 1 1 55%; min-height: 240px; }
+#map { flex: 1 1 62%; min-height: 260px; }
 
 .departures {
-  flex: 0 1 45%; overflow-y: auto;
+  flex: 0 1 38%; overflow-y: auto;
   border-top: 1px solid var(--line);
   padding: 12px max(16px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 }
@@ -210,7 +210,7 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   font: 11px/1.35 var(--font); cursor: pointer;
 }
 .legend-title { font-weight: 700; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ctrl-muted); }
-.legend-body { margin-top: 3px; display: grid; gap: 3px; }
+.legend-body { margin-top: 3px; display: grid; gap: 2px; max-height: min(52vh, 300px); overflow-y: auto; overscroll-behavior: contain; }
 .legend-row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .legend-line { display: inline-block; width: 20px; height: 0; border-top-width: 4px; border-top-style: solid; border-radius: 2px; }
 .legend-line.trip { border-top-color: #0b7a5c; }
@@ -261,8 +261,8 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .legend-stop { margin: 0 5px; }
 
 /* Ikoner i «Busser»-forklaringen */
-.legend-icon { display: inline-grid; place-items: center; width: 30px; height: 26px; }
-.legend-icon .bus-marker { transform: scale(0.72); }
+.legend-icon { display: inline-grid; place-items: center; width: 24px; height: 22px; }
+.legend-icon .bus-marker { transform: scale(0.6); }
 .tag.plan { border: 1px dotted var(--muted); color: var(--muted); }
 
 .app-version {
@@ -277,8 +277,17 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .stop-dot.from { background: #1d7a3a; }
 .stop-dot.to { background: #b3401e; }
 
+/* «Stort kart»: skjul søket og gjør listen lav (bare neste avgang + litt av listen). */
+body.map-big #search { display: none; }
+body.map-big .head-row { margin-bottom: 0; }
+body.map-big #map { flex: 1 1 auto; }
+body.map-big .departures { flex: 0 0 auto; max-height: 26vh; padding-top: 8px; }
+body.map-big .dep-head { display: none; }
+.big-map-toggle { margin-top: 6px !important; }
+
 @media (min-width: 900px) {
   main { flex-direction: row-reverse; }
   #map { flex: 1 1 auto; }
   .departures { flex: 0 0 380px; border-top: none; border-right: 1px solid var(--line); }
+  body.map-big .departures { max-height: none; flex-basis: 300px; }
 }

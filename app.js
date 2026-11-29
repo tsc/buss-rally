@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -137,7 +137,10 @@ function decodePolyline(str) {
 }
 
 // ---------- Kart ----------
-const map = L.map('map', { zoomControl: true }).setView([HOME.lat, HOME.lon], HOME.zoom);
+// Tegn linjer og holdeplasser med god margin utenfor skjermen, så de ikke forsvinner mens du drar i kartet.
+const map = L.map('map', { zoomControl: true, renderer: L.svg({ padding: 1 }) }).setView([HOME.lat, HOME.lon], HOME.zoom);
+// Kartet endrer størrelse når nettleserens adresselinje skjules/vises ved scrolling, eller ved «Stort kart».
+if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize({ pan: false })).observe(document.getElementById('map'));
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Sanntid: <a href="https://entur.no">Entur</a>',
@@ -162,7 +165,10 @@ const LINE = {
 };
 
 // Forklaringer øverst til høyre («Linjer ▸» og «Busser ▸»). Trykk for å vise/skjule.
-// Lukket som standard, så de ikke dekker kartet. Valget huskes per forklaring.
+// Alltid lukket ved start, bare én åpen om gangen, og de lukkes når du trykker på kartet.
+const legendClosers = [];
+function closeLegends(except) { for (const c of legendClosers) if (c !== except) c(); }
+
 function addLegend(key, label, rows) {
   const control = L.control({ position: 'topright' });
   control.onAdd = () => {
@@ -171,13 +177,14 @@ function addLegend(key, label, rows) {
     const div = el('div', { class: 'legend', role: 'button', tabindex: '0', title: 'Trykk for å skjule eller vise forklaringen' },
       title, body);
     let open = false;
-    try { open = localStorage.getItem(`buss-rally:legend-${key}`) === 'open'; } catch {}
     const show = () => { body.hidden = !open; title.textContent = `${label} ${open ? '▾' : '▸'}`; div.setAttribute('aria-expanded', String(open)); };
     show();
+    const close = () => { if (open) { open = false; show(); } };
+    legendClosers.push(close);
     const toggle = () => {
       open = !open;
+      if (open) closeLegends(close);
       show();
-      try { localStorage.setItem(`buss-rally:legend-${key}`, open ? 'open' : 'closed'); } catch {}
     };
     div.addEventListener('click', toggle);
     div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
@@ -187,6 +194,30 @@ function addLegend(key, label, rows) {
   };
   control.addTo(map);
 }
+map.on('click', () => closeLegends());
+
+// «Stort kart»: skjuler søkefeltene og gjør avgangslisten lav, så kartet får mest plass.
+const bigMapControl = L.control({ position: 'topleft' });
+bigMapControl.onAdd = () => {
+  const btn = el('button', { type: 'button', class: 'stops-toggle big-map-toggle' });
+  let big = false;
+  try { big = localStorage.getItem('buss-rally:bigmap') === 'on'; } catch {}
+  const render = () => {
+    document.body.classList.toggle('map-big', big);
+    btn.textContent = big ? '⤡ Lite kart' : '⤢ Stort kart';
+    btn.setAttribute('aria-pressed', String(big));
+    btn.title = big ? 'Vis søk og hele avgangslisten igjen' : 'Gi kartet mer plass';
+  };
+  render();
+  btn.addEventListener('click', () => {
+    big = !big;
+    try { localStorage.setItem('buss-rally:bigmap', big ? 'on' : 'off'); } catch {}
+    render();
+  });
+  L.DomEvent.disableClickPropagation(btn);
+  return btn;
+};
+bigMapControl.addTo(map);
 
 const lineRow = (cls, text) => el('div', { class: 'legend-row' }, el('span', { class: `legend-line ${cls}` }), text);
 addLegend('lines', 'Linjer', [
