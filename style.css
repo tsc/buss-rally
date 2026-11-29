@@ -217,6 +217,21 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 @keyframes hop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 @media (prefers-reduced-motion: reduce) { .bus-marker.atstop .num { animation: none; } }
 
+/* Knapp for holdeplasser langs rutene (kartet er lyst, så faste farger) */
+.stops-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px; padding: 4px 9px;
+  background: #fff; color: #16201e; border: 2px solid rgba(0,0,0,.2); border-radius: 6px;
+  font: 600 12px/1 var(--font); box-shadow: none; background-clip: padding-box;
+}
+.stops-toggle.on { background: #0b7a5c; color: #fff; border-color: #0b7a5c; }
+.stops-dot, .legend-stop {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  background: #fff; border: 2.5px solid #0b7a5c; flex: none;
+}
+.stops-toggle.on .stops-dot { border-color: #fff; background: #0b7a5c; }
+.legend-stop { margin: 0 5px; }
+
 /* Ikoner i «Busser»-forklaringen */
 .legend-icon { display: inline-grid; place-items: center; width: 30px; height: 26px; }
 .legend-icon .bus-marker { transform: scale(0.72); }

@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -194,6 +194,7 @@ addLegend('lines', 'Linjer', [
   lineRow('approach', 'Busser på vei hit'),
   lineRow('selected', 'Valgt buss på vei hit'),
   lineRow('planned', 'Valgt buss, etter rutetid'),
+  el('div', { class: 'legend-row' }, el('span', { class: 'legend-stop' }), 'Holdeplass (knappen «Stopp»)'),
 ]);
 // «Busser»-forklaringen legges til etter at markørene er definert (se busMarkerEl).
 
@@ -542,7 +543,76 @@ function drawApproaches() {
       : `Linje ${t.line} på vei hit${stops} (${fmtMinutes(t.departs)})`, { sticky: true });
     line.on('click', () => selectJourney(t.journeyId));
   }
+  drawRouteStops();
 }
+
+// ---------- Holdeplasser langs rutene (kan slås av og på) ----------
+const routeStopsLayer = L.layerGroup();
+let showRouteStops = false;
+try { showRouteStops = localStorage.getItem('buss-rally:stops') === 'on'; } catch {}
+if (showRouteStops) routeStopsLayer.addTo(map);
+let routeStopsSig = '';
+
+// Holdeplassene bussen har igjen før den kommer til deg (valgt avgang, ellers den første).
+function approachStops(t) {
+  if (!approachPath(t)) return [];
+  const pos = busPosition(t);
+  let start = t.lastPassed;
+  if (pos?.planned) { const p = plannedPosition(t); start = p ? t.myPos - p.stopsAway : start; }
+  return t.calls.filter((c) => c.stopPositionInPattern > start && c.stopPositionInPattern < t.myPos && c.quay?.latitude != null);
+}
+
+function stopTime(c) {
+  const at = c.actualDepartureTime || c.expectedArrivalTime || c.expectedDepartureTime;
+  return at ? fmtTime(at) : null;
+}
+
+function drawRouteStops() {
+  if (!showRouteStops) { routeStopsLayer.clearLayers(); routeStopsSig = ''; return; }
+  const trip = tripForJourney(state.selectedJourney) || state.trips[0];
+  if (!trip) { routeStopsLayer.clearLayers(); routeStopsSig = ''; return; }
+  const before = approachStops(trip);
+  const mine = trip.tripStops.filter((c) => c.role === 'via');
+  // Tegn bare på nytt når noe har endret seg, så en åpen popup ikke lukkes.
+  const sig = JSON.stringify([trip.journeyId, state.selectedJourney === trip.journeyId,
+    before.map((c) => c.stopPositionInPattern), mine.length, before.map(stopTime), mine.map(stopTime)]);
+  if (sig === routeStopsSig) return;
+  routeStopsSig = sig;
+  routeStopsLayer.clearLayers();
+
+  const approachColor = state.selectedJourney === trip.journeyId ? LINE.selected : LINE.approach;
+  const add = (c, color, note) => {
+    const time = stopTime(c);
+    L.circleMarker([c.quay.latitude, c.quay.longitude], {
+      radius: 5, weight: 2.5, color, fillColor: '#ffffff', fillOpacity: 1,
+    }).bindPopup(el('div', {}, el('strong', {}, c.quay.name), el('br'), note, time ? ` · ca. ${time}` : ''))
+      .addTo(routeStopsLayer);
+  };
+  for (const c of before) add(c, approachColor, `Linje ${trip.line} på vei hit`);
+  for (const c of mine) add(c, LINE.trip, 'På turen din');
+}
+
+const stopsToggle = L.control({ position: 'topleft' });
+stopsToggle.onAdd = () => {
+  const btn = el('button', { type: 'button', class: 'stops-toggle', title: 'Vis eller skjul holdeplassene langs rutene' });
+  const render = () => {
+    btn.replaceChildren(el('span', { class: 'stops-dot' }), showRouteStops ? 'Stopp på' : 'Stopp av');
+    btn.setAttribute('aria-pressed', String(showRouteStops));
+    btn.classList.toggle('on', showRouteStops);
+  };
+  render();
+  btn.addEventListener('click', () => {
+    showRouteStops = !showRouteStops;
+    try { localStorage.setItem('buss-rally:stops', showRouteStops ? 'on' : 'off'); } catch {}
+    if (showRouteStops) routeStopsLayer.addTo(map); else map.removeLayer(routeStopsLayer);
+    routeStopsSig = '';
+    drawRouteStops();
+    render();
+  });
+  L.DomEvent.disableClickPropagation(btn);
+  return btn;
+};
+stopsToggle.addTo(map);
 
 // Samler opp oppdateringer fra abonnementet så vi ikke tegner om for hver enkelt buss.
 let renderQueued = false;
@@ -643,6 +713,7 @@ query ($from: String!, $to: String!) {
           expectedDepartureTime
           destinationDisplay { frontText }
         }
+        toEstimatedCall { stopPositionInPattern }
         serviceJourneyEstimatedCalls {
           stopPositionInPattern
           actualArrivalTime
@@ -703,6 +774,16 @@ function toTrip(p) {
     nextStop,
     myStop: myCall?.quay?.latitude != null ? { lat: myCall.quay.latitude, lon: myCall.quay.longitude } : null,
     myPos,
+    lastPassed,
+    // Holdeplassene på din egen tur, for hver etappe (fra påstigning til avstigning).
+    tripStops: transitLegs.flatMap((l) => {
+      const a = l.fromEstimatedCall?.stopPositionInPattern;
+      const b = l.toEstimatedCall?.stopPositionInPattern;
+      if (a == null || b == null) return [];
+      return (l.serviceJourneyEstimatedCalls || [])
+        .filter((c) => c.stopPositionInPattern >= a && c.stopPositionInPattern <= b && c.quay?.latitude != null)
+        .map((c) => ({ ...c, role: c.stopPositionInPattern === a ? 'board' : c.stopPositionInPattern === b ? 'alight' : 'via' }));
+    }),
     calls: calls.filter((c) => myPos == null || c.stopPositionInPattern <= myPos)
       .sort((a, b) => a.stopPositionInPattern - b.stopPositionInPattern),
     journeyShape: first.serviceJourney.pointsOnLink?.points || null,

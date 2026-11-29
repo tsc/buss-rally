@@ -12,6 +12,7 @@ Velg Fra- og Til-holdeplass og se de neste avgangene. Bussene som kjører strekn
 - Kjøretøyene for avgangene dine, og andre busser på de samme linjene rundt ruten, live på kartet med linjenummer, retning, forsinkelse og belegg (Vehicle Positions)
 - Omtrentlig posisjon: når en buss ikke sender GPS (for eksempel Ruter i Oslo når testet), vises den ved siste holdeplass den har passert, med stiplet ring. Popupen viser siste holdeplass, neste holdeplass og antall stopp til din holdeplass.
 - Bussikoner med statusmerker: ≈ for omtrentlig posisjon, «zz» for busser som ikke har startet ennå (vises ved startholdeplassen når de starter innen 20 min), klokke for rutetid uten sanntid, bjelle (og et lite hopp) når bussen er ved holdeplassen din, og rød lapp med minutter når den er forsinket. Forklaringen ligger bak «Busser ▸» på kartet.
+- Knappen «Stopp» på kartet viser eller skjuler holdeplassene langs rutene: holdeplassene bussen har igjen før den kommer til deg (for valgt avgang, ellers den første), og holdeplassene på din egen tur. Trykk på en holdeplass for navn og forventet tid. Valget huskes.
 - Merke på hver avgang: «GPS» eller «Omtrentlig», og siste holdeplass bussen passerte
 - Live-oppdatering via GraphQL subscriptions (WebSocket). Faller tilbake til å hente posisjoner hvert 5. sekund hvis tilkoblingen faller ut. Kobler fra når appen ligger i bakgrunnen.
 - Trykk på en avgang for å følge akkurat den bussen.
