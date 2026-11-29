@@ -155,15 +155,15 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 }
 .bus-marker.other .num { background: #8a9794; }
 .bus-marker.other .arrow::before { border-bottom-color: #8a9794; }
-.bus-marker.selected .num { background: #e0a100; color: #1a1400; }
-.bus-marker.selected .arrow::before { border-bottom-color: #e0a100; }
+.bus-marker.selected .num { background: #f08c00; color: #1a1400; }
+.bus-marker.selected .arrow::before { border-bottom-color: #f08c00; }
 
 /* Omtrentlig posisjon: stiplet kant og lysere fyll */
 .bus-marker.estimated .num {
   background: var(--panel); color: var(--accent);
   border: 2px dashed var(--accent);
 }
-.bus-marker.estimated.selected .num { background: #fff3cc; color: #5c4300; border-color: #e0a100; }
+.bus-marker.estimated.selected .num { background: #fff3cc; color: #5c4300; border-color: #f08c00; }
 
 .tag {
   display: inline-block; margin-right: 6px; padding: 1px 6px;
@@ -172,6 +172,21 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 }
 .tag.gps { background: var(--accent); color: var(--accent-fg); }
 .tag.est { border: 1px dashed var(--accent); color: var(--accent); }
+
+/* Forklaring på linjene. Kartet er alltid lyst, så faste farger her. */
+.legend {
+  background: rgba(255, 255, 255, 0.94); color: #16201e;
+  border-radius: 8px; padding: 6px 9px;
+  box-shadow: 0 1px 5px rgba(0,0,0,.3);
+  font: 12px/1.4 var(--font); cursor: pointer;
+}
+.legend-title { font-weight: 700; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #5d6b68; }
+.legend-body { margin-top: 3px; display: grid; gap: 3px; }
+.legend-row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.legend-line { display: inline-block; width: 26px; height: 0; border-top-width: 5px; border-top-style: solid; border-radius: 2px; }
+.legend-line.trip { border-top-color: #0b7a5c; }
+.legend-line.approach { border-top-style: dashed; border-top-color: #1f5fd6; }
+.legend-line.selected { border-top-color: #f08c00; }
 
 .app-version {
   margin: 0 0 4px 6px !important;

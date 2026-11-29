@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -152,6 +152,48 @@ versionControl.onAdd = () => {
 };
 versionControl.addTo(map);
 
+// Linjefarger. Kartflisene er lyse også i mørk modus, så fargene er faste.
+const LINE = {
+  trip: '#0b7a5c',      // din tur, fra holdeplassen din til målet
+  approach: '#1f5fd6',  // busser på vei til holdeplassen din
+  selected: '#f08c00',  // bussen du har valgt
+  walk: '#5d6b68',
+  casing: '#ffffff',    // hvit kant under linjene så de synes på kartet
+};
+
+// Forklaring på linjene, øverst til høyre. Trykk for å skjule/vise.
+const legendControl = L.control({ position: 'topright' });
+legendControl.onAdd = () => {
+  const row = (cls, text) => el('div', { class: 'legend-row' }, el('span', { class: `legend-line ${cls}` }), text);
+  const body = el('div', { class: 'legend-body' },
+    row('trip', 'Din tur'),
+    row('approach', 'Busser på vei hit'),
+    row('selected', 'Valgt buss på vei hit'));
+  const div = el('div', { class: 'legend', role: 'button', tabindex: '0', title: 'Trykk for å skjule eller vise forklaringen' },
+    el('div', { class: 'legend-title' }, 'Linjer'), body);
+  let open = true;
+  try { open = localStorage.getItem('buss-rally:legend') !== 'closed'; } catch {}
+  body.hidden = !open;
+  const toggle = () => {
+    open = !open;
+    body.hidden = !open;
+    try { localStorage.setItem('buss-rally:legend', open ? 'open' : 'closed'); } catch {}
+  };
+  div.addEventListener('click', toggle);
+  div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  L.DomEvent.disableClickPropagation(div);
+  return div;
+};
+legendControl.addTo(map);
+
+// Tegner en linje med hvit kant under, så den skiller seg fra veiene på kartet.
+function casedLine(points, style, layer) {
+  L.polyline(points, {
+    color: LINE.casing, weight: style.weight + 4, opacity: 0.9, interactive: false,
+  }).addTo(layer);
+  return L.polyline(points, style).addTo(layer);
+}
+
 const routeLayer = L.layerGroup().addTo(map);
 const approachLayer = L.layerGroup().addTo(map);
 const stopLayer = L.layerGroup().addTo(map);
@@ -183,15 +225,14 @@ function drawRoute() {
   routeLayer.clearLayers();
   const trip = state.trips.find((t) => t.journeyId === state.selectedJourney) || state.trips[0];
   if (!trip) return;
-  const accent = cssVar('--route') || '#0f5c4d';
   for (const leg of trip.legs) {
     const enc = leg.pointsOnLink?.points;
     if (!enc) continue;
     const pts = decodePolyline(enc);
     const isWalk = leg.mode === 'foot';
-    L.polyline(pts, isWalk
-      ? { color: '#6b7a77', weight: 4, dashArray: '2 8', opacity: 0.9 }
-      : { color: accent, weight: 6, opacity: 0.75 }).addTo(routeLayer);
+    casedLine(pts, isWalk
+      ? { color: LINE.walk, weight: 4, dashArray: '2 8', opacity: 1 }
+      : { color: LINE.trip, weight: 6, opacity: 1 }, routeLayer);
   }
 }
 
@@ -357,20 +398,18 @@ function approachPath(t) {
 function drawApproaches() {
   approachLayer.clearLayers();
   const sel = state.selectedJourney;
-  const route = cssVar('--route') || '#0f5c4d';
   // Tegn den valgte sist, så den ligger øverst.
   const trips = [...state.trips].sort((a, b) => (a.journeyId === sel) - (b.journeyId === sel));
   for (const t of trips) {
     const path = approachPath(t);
     if (!path) continue;
     const selected = t.journeyId === sel;
-    const line = L.polyline(path, selected
-      ? { color: '#e0a100', weight: 6, opacity: 0.95 }
-      : { color: route, weight: 3, opacity: 0.55, dashArray: '6 7' });
+    const line = casedLine(path, selected
+      ? { color: LINE.selected, weight: 7, opacity: 1 }
+      : { color: LINE.approach, weight: 5, opacity: 1, dashArray: '12 9', lineCap: 'butt' }, approachLayer);
     const stops = t.stopsAway > 0 ? `, ${t.stopsAway} stopp unna` : '';
     line.bindTooltip(`Linje ${t.line} på vei hit${stops} (${fmtMinutes(t.departs)})`, { sticky: true });
     line.on('click', () => selectJourney(t.journeyId));
-    line.addTo(approachLayer);
   }
 }
 
