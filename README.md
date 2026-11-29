@@ -31,6 +31,10 @@ Alle kall går direkte fra nettleseren til `api.entur.io` med headeren `ET-Clien
 
 Slå på GitHub Pages for repoet (Settings → Pages → «Deploy from a branch», velg branchen og `/ (root)`). Appen ligger da på `https://<bruker>.github.io/buss-rally/`.
 
+## Ny versjon
+
+Når `app.js` eller `style.css` endres, øk tallet i `?v=` i `index.html`. Ellers kan mobilen bruke den gamle versjonen fra mellomlageret i opptil 10 minutter.
+
 ## Filer
 
 - `index.html`: oppsett av siden
