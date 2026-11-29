@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -168,15 +168,19 @@ legendControl.onAdd = () => {
   const body = el('div', { class: 'legend-body' },
     row('trip', 'Din tur'),
     row('approach', 'Busser på vei hit'),
-    row('selected', 'Valgt buss på vei hit'));
+    row('selected', 'Valgt buss på vei hit'),
+    row('planned', 'Valgt buss, etter rutetid'));
+  const title = el('div', { class: 'legend-title' });
   const div = el('div', { class: 'legend', role: 'button', tabindex: '0', title: 'Trykk for å skjule eller vise forklaringen' },
-    el('div', { class: 'legend-title' }, 'Linjer'), body);
-  let open = true;
-  try { open = localStorage.getItem('buss-rally:legend') !== 'closed'; } catch {}
-  body.hidden = !open;
+    title, body);
+  // Lukket som standard, så den ikke dekker kartet. Valget huskes.
+  let open = false;
+  try { open = localStorage.getItem('buss-rally:legend') === 'open'; } catch {}
+  const show = () => { body.hidden = !open; title.textContent = open ? 'Linjer ▾' : 'Linjer ▸'; div.setAttribute('aria-expanded', String(open)); };
+  show();
   const toggle = () => {
     open = !open;
-    body.hidden = !open;
+    show();
     try { localStorage.setItem('buss-rally:legend', open ? 'open' : 'closed'); } catch {}
   };
   div.addEventListener('click', toggle);
@@ -189,7 +193,7 @@ legendControl.addTo(map);
 // Tegner en linje med hvit kant under, så den skiller seg fra veiene på kartet.
 function casedLine(points, style, layer) {
   L.polyline(points, {
-    color: LINE.casing, weight: style.weight + 4, opacity: 0.9, interactive: false,
+    color: LINE.casing, weight: style.weight + 4, opacity: style.casingOpacity ?? 0.9, interactive: false,
   }).addTo(layer);
   return L.polyline(points, style).addTo(layer);
 }
@@ -236,7 +240,7 @@ function drawRoute() {
   }
 }
 
-function busIcon(code, bearing, cls) {
+function busIcon(code, bearing, cls, shift = 0) {
   const html = document.createElement('div');
   html.className = `bus-marker ${cls}`;
   if (bearing != null) {
@@ -245,7 +249,8 @@ function busIcon(code, bearing, cls) {
     html.append(arrow);
   }
   html.append(el('div', { class: 'num' }, code));
-  return L.divIcon({ className: 'bus-icon', html, iconSize: [34, 34], iconAnchor: [17, 17] });
+  // shift flytter markøren mot høyre når flere busser står på samme sted.
+  return L.divIcon({ className: 'bus-icon', html, iconSize: [34, 34], iconAnchor: [17 - shift, 17] });
 }
 
 function tripForJourney(id) {
@@ -285,11 +290,42 @@ function estimatedPopup(t) {
   return el('div', {},
     el('strong', {}, `Linje ${t.line}`), ` mot ${t.destination}`,
     el('br'),
-    el('em', {}, 'Omtrentlig posisjon'),
-    el('br'),
-    el('small', {}, 'Det finnes ingen GPS-posisjon for denne bussen akkurat nå, så den vises ved siste holdeplass den har passert.'),
+    el('em', {}, 'Omtrentlig posisjon (ingen GPS)'),
     stopLines(t),
     delay ? [el('br'), 'Ved holdeplassen din: ', el('span', { class: delay.cls }, delay.text)] : null,
+  );
+}
+
+// Uten sanntid: hvor bussen skal være etter rutetabellen, eller hvor den starter.
+function plannedPosition(t) {
+  if (!t.calls.length) return null;
+  const now = Date.now();
+  let at = null;
+  for (const c of t.calls) {
+    if (c.stopPositionInPattern >= t.myPos) break;
+    const time = c.expectedDepartureTime || c.expectedArrivalTime;
+    if (time && new Date(time) <= now) at = c;
+  }
+  const c = at || t.calls[0];
+  if (c.quay?.latitude == null) return null;
+  return {
+    lat: c.quay.latitude,
+    lon: c.quay.longitude,
+    name: c.quay.name,
+    time: c.expectedDepartureTime || c.expectedArrivalTime,
+    started: Boolean(at),
+    stopsAway: t.myPos - c.stopPositionInPattern,
+  };
+}
+
+function plannedPopup(t, p) {
+  return el('div', {},
+    el('strong', {}, `Linje ${t.line}`), ` mot ${t.destination}`,
+    el('br'),
+    el('em', {}, 'Ingen sanntid ennå, viser rutetid'),
+    el('br'),
+    p.started ? `Etter rutetabellen: ved ${p.name}` : `Starter fra ${p.name}${p.time ? ` kl. ${fmtTime(p.time)}` : ''}`,
+    p.stopsAway > 0 ? [el('br'), `${p.stopsAway} stopp til ${state.from?.name ?? 'holdeplassen din'}`] : null,
   );
 }
 
@@ -317,6 +353,7 @@ function drawBuses() {
     items.push({
       key: v.vehicleId, kind,
       pos: [v.location.latitude, v.location.longitude],
+      code: v.line?.publicCode ?? '?',
       icon: busIcon(v.line?.publicCode ?? '?', v.bearing, kind),
       popup: busPopup(v),
     });
@@ -326,9 +363,32 @@ function drawBuses() {
     items.push({
       key: `est:${t.journeyId}`, kind,
       pos: [t.lastStop.lat, t.lastStop.lon],
-      icon: busIcon(t.line, null, `${kind} estimated`),
+      cls: `${kind} estimated`, code: t.line,
       popup: estimatedPopup(t),
     });
+  }
+  // Valgt avgang uten sanntid: vis den der den skal være etter rutetabellen.
+  const sel = tripForJourney(state.selectedJourney);
+  if (sel && !sel.cancelled && !sel.departed && !busPosition(sel, false)) {
+    const p = plannedPosition(sel);
+    if (p) {
+      items.push({
+        key: `est:${sel.journeyId}`, kind: 'selected',
+        pos: [p.lat, p.lon],
+        cls: 'selected estimated planned', code: sel.line,
+        popup: plannedPopup(sel, p),
+      });
+    }
+  }
+
+  // Flere busser på samme sted (samme holdeplass): legg dem ved siden av hverandre.
+  const stacked = new Map();
+  for (const it of items) {
+    const k = `${it.pos[0].toFixed(4)},${it.pos[1].toFixed(4)}`;
+    const n = stacked.get(k) || 0;
+    stacked.set(k, n + 1);
+    if (!it.icon) it.icon = busIcon(it.code, null, it.cls, n * 26);
+    else if (n) it.icon = busIcon(it.code ?? '?', null, it.kind, n * 26);
   }
 
   const seen = new Set();
@@ -375,10 +435,15 @@ function nearestIndex(pts, lat, lon, from = 0) {
 }
 
 // Hvor er bussen nå? GPS hvis vi har det, ellers siste passerte holdeplass.
-function busPosition(t) {
+// Med usePlanned (bare for valgt avgang): faller tilbake til rutetid.
+function busPosition(t, usePlanned = t.journeyId === state.selectedJourney) {
   const v = vehicleForJourney(t.journeyId);
   if (v?.location) return { lat: v.location.latitude, lon: v.location.longitude, gps: true };
   if (t.lastStop) return { lat: t.lastStop.lat, lon: t.lastStop.lon, gps: false };
+  if (usePlanned) {
+    const p = plannedPosition(t);
+    if (p) return { lat: p.lat, lon: p.lon, gps: false, planned: true };
+  }
   return null;
 }
 
@@ -404,11 +469,19 @@ function drawApproaches() {
     const path = approachPath(t);
     if (!path) continue;
     const selected = t.journeyId === sel;
-    const line = casedLine(path, selected
-      ? { color: LINE.selected, weight: 7, opacity: 1 }
-      : { color: LINE.approach, weight: 5, opacity: 1, dashArray: '12 9', lineCap: 'butt' }, approachLayer);
+    const planned = busPosition(t).planned;
+    // Når en buss er valgt, tones de andre ned så den valgte er lett å se.
+    const dim = sel && !selected;
+    const style = selected
+      ? (planned
+        ? { color: LINE.selected, weight: 6, opacity: 1, dashArray: '3 9', lineCap: 'round' }
+        : { color: LINE.selected, weight: 7, opacity: 1 })
+      : { color: LINE.approach, weight: dim ? 4 : 5, opacity: dim ? 0.35 : 1, casingOpacity: dim ? 0.3 : 0.9, dashArray: '12 9', lineCap: 'butt' };
+    const line = casedLine(path, style, approachLayer);
     const stops = t.stopsAway > 0 ? `, ${t.stopsAway} stopp unna` : '';
-    line.bindTooltip(`Linje ${t.line} på vei hit${stops} (${fmtMinutes(t.departs)})`, { sticky: true });
+    line.bindTooltip(planned
+      ? `Linje ${t.line}: veien den kjører hit (etter rutetid)`
+      : `Linje ${t.line} på vei hit${stops} (${fmtMinutes(t.departs)})`, { sticky: true });
     line.on('click', () => selectJourney(t.journeyId));
   }
 }
@@ -571,6 +644,9 @@ function toTrip(p) {
     lastStop,
     nextStop,
     myStop: myCall?.quay?.latitude != null ? { lat: myCall.quay.latitude, lon: myCall.quay.longitude } : null,
+    myPos,
+    calls: calls.filter((c) => myPos == null || c.stopPositionInPattern <= myPos)
+      .sort((a, b) => a.stopPositionInPattern - b.stopPositionInPattern),
     journeyShape: first.serviceJourney.pointsOnLink?.points || null,
     line: first.line?.publicCode ?? '?',
     destination: call.destinationDisplay?.frontText || first.toPlace.name,
@@ -622,6 +698,14 @@ function whereIsIt(t) {
   if (t.stopsAway === 0) return { text: `${who} er ved holdeplassen nå`, cls: 'ontime' };
   if (t.stopsAway > 0) return { text: `${who} er ${t.stopsAway} stopp unna` };
   if (vehicleForJourney(t.journeyId)) return { text: `${who} er på vei til startholdeplassen` };
+  const p = plannedPosition(t);
+  if (p && !p.started && p.stopsAway === 0) {
+    return { text: `${who} starter her${t.realtime ? '' : ' (rutetid)'}` };
+  }
+  if (p && !p.started && p.stopsAway > 0) {
+    return { text: `Starter fra ${p.name}${p.time ? ` kl. ${fmtTime(p.time)}` : ''}${t.realtime ? '' : ' (rutetid)'}` };
+  }
+  if (p && p.started && !t.realtime) return { text: `Etter rutetid: ${p.stopsAway} stopp unna` };
   return { text: t.realtime ? 'Ikke startet ennå' : 'Ingen sanntid ennå, viser rutetid' };
 }
 
@@ -682,6 +766,7 @@ function renderTrips() {
       el('div', { class: 'bus-state' },
         gps ? el('span', { class: 'tag gps', title: 'Bussen sender GPS-posisjon' }, 'GPS')
           : estimated ? el('span', { class: 'tag est', title: 'Ingen GPS. Vist ved siste passerte holdeplass.' }, 'Omtrentlig')
+          : !t.realtime && !t.cancelled ? el('span', { class: 'tag plan', title: 'Ingen sanntid ennå. Trykk for å se veien bussen kjører hit.' }, 'Rutetid')
           : '',
         el('span', { class: where.cls || null }, where.text),
         delay ? [' · ', el('span', { class: delay.cls }, delay.text)] : '',
@@ -704,9 +789,9 @@ function selectJourney(id) {
   const t = tripForJourney(state.selectedJourney);
   const path = t && approachPath(t);
   // Vis hele veien bussen har igjen til holdeplassen din, ellers bare bussen.
-  if (path && path.length > 1) map.fitBounds(path, { padding: [50, 50], maxZoom: 15 });
+  // Detaljene står i listen; trykk på bussen for popup.
+  if (path && path.length > 1) map.fitBounds(path, { padding: [40, 40], maxZoom: 15 });
   else if (m) map.setView(m.getLatLng(), Math.max(map.getZoom(), 14));
-  if (m) m.openPopup();
 }
 
 // ---------- Kjøretøyposisjoner ----------

@@ -8,7 +8,7 @@ Velg Fra- og Til-holdeplass og se de neste avgangene. Bussene som kjører strekn
 - «Bussen er her om 4 min» øverst, og hvor mange stopp unna bussen er
 - Innstilte avganger vises tydelig
 - Ruten tegnet på kartet for valgt avgang (eller den første)
-- Veien hver buss har igjen fram til holdeplassen din, fra GPS-posisjonen eller siste passerte holdeplass. Blå stiplet for alle, heltrukket oransje for den du har valgt. Din egen tur er grønn. Forklaringen står øverst til høyre på kartet (trykk for å skjule). Trykk på en linje for å velge bussen.
+- Veien hver buss har igjen fram til holdeplassen din, fra GPS-posisjonen eller siste passerte holdeplass. Blå stiplet for alle, heltrukket oransje for den du har valgt. Din egen tur er grønn. Når en buss er valgt, tones de andre ned. Har den valgte avgangen ingen sanntid, vises den der den skal være etter rutetabellen (eller der den starter), med prikket oransje linje. Starter bussen fra holdeplassen din, står det «Bussen starter her». Forklaringen ligger bak «Linjer ▸» øverst til høyre på kartet. Trykk på en linje for å velge bussen.
 - Kjøretøyene for avgangene dine, og andre busser på de samme linjene rundt ruten, live på kartet med linjenummer, retning, forsinkelse og belegg (Vehicle Positions)
 - Omtrentlig posisjon: når en buss ikke sender GPS (for eksempel Ruter i Oslo når testet), vises den ved siste holdeplass den har passert, med stiplet ring. Popupen viser siste holdeplass, neste holdeplass og antall stopp til din holdeplass.
 - Merke på hver avgang: «GPS» eller «Omtrentlig», og siste holdeplass bussen passerte
