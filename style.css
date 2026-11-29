@@ -158,6 +158,21 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .bus-marker.selected .num { background: #e0a100; color: #1a1400; }
 .bus-marker.selected .arrow::before { border-bottom-color: #e0a100; }
 
+/* Omtrentlig posisjon: stiplet kant og lysere fyll */
+.bus-marker.estimated .num {
+  background: var(--panel); color: var(--accent);
+  border: 2px dashed var(--accent);
+}
+.bus-marker.estimated.selected .num { background: #fff3cc; color: #5c4300; border-color: #e0a100; }
+
+.tag {
+  display: inline-block; margin-right: 6px; padding: 1px 6px;
+  border-radius: 4px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em;
+  vertical-align: 1px;
+}
+.tag.gps { background: var(--accent); color: var(--accent-fg); }
+.tag.est { border: 1px dashed var(--accent); color: var(--accent); }
+
 .stop-dot { width: 16px; height: 16px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 .stop-dot.from { background: #1d7a3a; }
 .stop-dot.to { background: #b3401e; }

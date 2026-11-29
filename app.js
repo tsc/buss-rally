@@ -183,16 +183,35 @@ function drawRoute() {
   }
 }
 
-function busIcon(v, kind) {
+function busIcon(code, bearing, cls) {
   const html = document.createElement('div');
-  html.className = `bus-marker ${kind}`;
-  if (v.bearing != null) {
+  html.className = `bus-marker ${cls}`;
+  if (bearing != null) {
     const arrow = el('div', { class: 'arrow' });
-    arrow.style.transform = `rotate(${v.bearing}deg)`;
+    arrow.style.transform = `rotate(${bearing}deg)`;
     html.append(arrow);
   }
-  html.append(el('div', { class: 'num' }, v.line?.publicCode ?? '?'));
+  html.append(el('div', { class: 'num' }, code));
   return L.divIcon({ className: 'bus-icon', html, iconSize: [34, 34], iconAnchor: [17, 17] });
+}
+
+function tripForJourney(id) {
+  return state.trips.find((t) => t.journeyId === id) || null;
+}
+
+// Linjer om siste og neste holdeplass, felles for GPS-busser og omtrentlige posisjoner.
+function stopLines(t) {
+  if (!t) return [];
+  const out = [];
+  if (t.lastStop) {
+    out.push(el('br'), `Siste holdeplass: ${t.lastStop.name}`,
+      t.lastStop.at ? ` (${t.lastStop.left ? 'kjørte' : 'kom'} ${fmtTime(t.lastStop.at)})` : '');
+  }
+  if (t.nextStop?.name) {
+    out.push(el('br'), `Neste: ${t.nextStop.name}`, t.nextStop.at ? ` (ca. ${fmtTime(t.nextStop.at)})` : '');
+  }
+  if (t.stopsAway > 0) out.push(el('br'), `${t.stopsAway} stopp til ${state.from?.name ?? 'holdeplassen din'}`);
+  return out;
 }
 
 function busPopup(v) {
@@ -203,35 +222,76 @@ function busPopup(v) {
     el('br'),
     delay ? ['Nå: ', el('span', { class: delay.cls }, delay.text)] : 'Ingen forsinkelsesdata',
     OCCUPANCY[v.occupancyStatus] ? [el('br'), `Belegg: ${OCCUPANCY[v.occupancyStatus]}`] : null,
-    updated != null ? [el('br'), el('small', {}, `Posisjon fra ${updated} s siden`)] : null,
+    stopLines(tripForJourney(v.serviceJourney?.id)),
+    updated != null ? [el('br'), el('small', {}, `GPS-posisjon fra ${updated} s siden`)] : null,
   );
 }
 
-function vehicleKind(v) {
-  const sj = v.serviceJourney?.id;
-  if (sj && sj === state.selectedJourney) return 'selected';
-  if (sj && trackedJourneys().has(sj)) return 'mine';
+function estimatedPopup(t) {
+  const delay = t.realtime ? fmtDelay(t.delaySec) : null;
+  return el('div', {},
+    el('strong', {}, `Linje ${t.line}`), ` mot ${t.destination}`,
+    el('br'),
+    el('em', {}, 'Omtrentlig posisjon'),
+    el('br'),
+    el('small', {}, 'Det finnes ingen GPS-posisjon for denne bussen akkurat nå, så den vises ved siste holdeplass den har passert.'),
+    stopLines(t),
+    delay ? [el('br'), 'Ved holdeplassen din: ', el('span', { class: delay.cls }, delay.text)] : null,
+  );
+}
+
+function journeyClass(id) {
+  if (id && id === state.selectedJourney) return 'selected';
+  if (id && trackedJourneys().has(id)) return 'mine';
   return 'other';
 }
 
+// Busser vi bare kjenner fra sanntid i avgangslisten (uten GPS): plasseres ved siste passerte holdeplass.
+function estimatedBuses() {
+  const out = [];
+  for (const t of state.trips) {
+    if (t.cancelled || !t.lastStop || vehicleForJourney(t.journeyId)) continue;
+    out.push(t);
+  }
+  return out;
+}
+
 function drawBuses() {
-  const seen = new Set();
+  const items = [];
   for (const v of state.vehicles.values()) {
     if (!v.location) continue;
-    seen.add(v.vehicleId);
-    const kind = vehicleKind(v);
-    const pos = [v.location.latitude, v.location.longitude];
-    let m = busMarkers.get(v.vehicleId);
+    const kind = journeyClass(v.serviceJourney?.id);
+    items.push({
+      key: v.vehicleId, kind,
+      pos: [v.location.latitude, v.location.longitude],
+      icon: busIcon(v.line?.publicCode ?? '?', v.bearing, kind),
+      popup: busPopup(v),
+    });
+  }
+  for (const t of estimatedBuses()) {
+    const kind = journeyClass(t.journeyId);
+    items.push({
+      key: `est:${t.journeyId}`, kind,
+      pos: [t.lastStop.lat, t.lastStop.lon],
+      icon: busIcon(t.line, null, `${kind} estimated`),
+      popup: estimatedPopup(t),
+    });
+  }
+
+  const seen = new Set();
+  for (const it of items) {
+    seen.add(it.key);
+    let m = busMarkers.get(it.key);
     if (!m) {
-      m = L.marker(pos).addTo(busLayer);
+      m = L.marker(it.pos).addTo(busLayer);
       m.bindPopup('');
-      busMarkers.set(v.vehicleId, m);
+      busMarkers.set(it.key, m);
     } else {
-      m.setLatLng(pos);
+      m.setLatLng(it.pos);
     }
-    m.setIcon(busIcon(v, kind));
-    m.setZIndexOffset(kind === 'selected' ? 1000 : kind === 'mine' ? 600 : 0);
-    m.setPopupContent(busPopup(v));
+    m.setIcon(it.icon);
+    m.setZIndexOffset(it.kind === 'selected' ? 1000 : it.kind === 'mine' ? 600 : 0);
+    m.setPopupContent(it.popup);
   }
   for (const [id, m] of busMarkers) {
     if (!seen.has(id)) { busLayer.removeLayer(m); busMarkers.delete(id); }
@@ -341,6 +401,9 @@ query ($from: String!, $to: String!) {
           stopPositionInPattern
           actualArrivalTime
           actualDepartureTime
+          expectedArrivalTime
+          expectedDepartureTime
+          quay { name latitude longitude }
         }
       }
     }
@@ -356,12 +419,26 @@ function toTrip(p) {
   const aimed = call.aimedDepartureTime || first.aimedStartTime;
 
   // Hvor langt har bussen kommet? Siste stopp med faktisk passeringstid.
-  let lastPassed = -1;
-  for (const c of first.serviceJourneyEstimatedCalls || []) {
-    if (c.actualDepartureTime || c.actualArrivalTime) lastPassed = Math.max(lastPassed, c.stopPositionInPattern);
+  const calls = first.serviceJourneyEstimatedCalls || [];
+  let lastCall = null;
+  for (const c of calls) {
+    if ((c.actualDepartureTime || c.actualArrivalTime) && (!lastCall || c.stopPositionInPattern > lastCall.stopPositionInPattern)) lastCall = c;
   }
+  const lastPassed = lastCall ? lastCall.stopPositionInPattern : -1;
+  const nextCall = lastCall ? calls.find((c) => c.stopPositionInPattern === lastPassed + 1) : null;
   const myPos = call.stopPositionInPattern;
-  const myCall = (first.serviceJourneyEstimatedCalls || []).find((c) => c.stopPositionInPattern === myPos);
+  const myCall = calls.find((c) => c.stopPositionInPattern === myPos);
+  const lastStop = lastCall?.quay?.latitude != null ? {
+    name: lastCall.quay.name,
+    lat: lastCall.quay.latitude,
+    lon: lastCall.quay.longitude,
+    at: lastCall.actualDepartureTime || lastCall.actualArrivalTime,
+    left: Boolean(lastCall.actualDepartureTime),
+  } : null;
+  const nextStop = nextCall ? {
+    name: nextCall.quay?.name,
+    at: nextCall.expectedArrivalTime || nextCall.expectedDepartureTime,
+  } : null;
 
   return {
     legs: p.legs,
@@ -376,6 +453,10 @@ function toTrip(p) {
     delaySec: (new Date(departs) - new Date(aimed)) / 1000,
     stopsAway: myPos != null && lastPassed >= 0 ? myPos - lastPassed : null,
     departed: Boolean(myCall?.actualDepartureTime),
+    lastStop,
+    nextStop,
+    line: first.line?.publicCode ?? '?',
+    destination: call.destinationDisplay?.frontText || first.toPlace.name,
   };
 }
 
@@ -404,6 +485,7 @@ async function loadTrips() {
     setStatus(state.trips.length ? '' : 'Fant ingen avganger akkurat nå.');
     drawRoute();
     renderTrips();
+    drawBuses();
     pollVehicles();
   } catch (err) {
     if (seq === state.requestSeq) setStatus(`Klarte ikke å hente avganger (${err.message}). Prøver igjen om litt.`);
@@ -460,7 +542,8 @@ function renderTrips() {
     const delay = t.realtime && !t.cancelled ? fmtDelay(t.delaySec) : null;
     const changed = Math.abs(t.delaySec) >= 60;
     const where = whereIsIt(t);
-    const onMap = Boolean(vehicleForJourney(id));
+    const gps = Boolean(vehicleForJourney(id));
+    const estimated = !gps && !t.cancelled && Boolean(t.lastStop);
 
     return el('li', {
       class: `dep${state.selectedJourney === id ? ' active' : ''}${t.cancelled ? ' cancelled' : ''}`,
@@ -480,9 +563,14 @@ function renderTrips() {
           changed ? [' ', el('s', {}, fmtTime(t.aimed))] : ''),
       ),
       el('div', { class: 'bus-state' },
-        onMap ? '📍 ' : '',
+        gps ? el('span', { class: 'tag gps', title: 'Bussen sender GPS-posisjon' }, 'GPS')
+          : estimated ? el('span', { class: 'tag est', title: 'Ingen GPS. Vist ved siste passerte holdeplass.' }, 'Omtrentlig')
+          : '',
         el('span', { class: where.cls || null }, where.text),
         delay ? [' · ', el('span', { class: delay.cls }, delay.text)] : '',
+        t.lastStop && !t.departed
+          ? el('div', {}, `Siste holdeplass: ${t.lastStop.name}`, t.lastStop.at ? ` (${fmtTime(t.lastStop.at)})` : '')
+          : '',
       ),
     );
   }));
@@ -493,11 +581,12 @@ function selectJourney(id) {
   drawRoute();
   renderTrips();
   drawBuses();
-  const bus = state.selectedJourney && vehicleForJourney(state.selectedJourney);
-  if (bus) {
-    const m = busMarkers.get(bus.vehicleId);
-    map.setView([bus.location.latitude, bus.location.longitude], Math.max(map.getZoom(), 14));
-    if (m) m.openPopup();
+  if (!state.selectedJourney) return;
+  const bus = vehicleForJourney(state.selectedJourney);
+  const m = busMarkers.get(bus ? bus.vehicleId : `est:${state.selectedJourney}`);
+  if (m) {
+    map.setView(m.getLatLng(), Math.max(map.getZoom(), 14));
+    m.openPopup();
   }
 }
 
