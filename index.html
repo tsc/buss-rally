@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f5c4d">
+  <title>Buss-rally</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="panel">
+    <h1>Buss-rally</h1>
+    <form id="search" autocomplete="off">
+      <div class="field">
+        <label for="from">Fra</label>
+        <input id="from" type="search" placeholder="Holdeplass, f.eks. Fredrikstad bussterminal" enterkeyhint="next">
+        <ul class="suggestions" id="from-list" role="listbox" hidden></ul>
+      </div>
+      <button type="button" id="swap" class="swap" aria-label="Bytt Fra og Til">⇅</button>
+      <div class="field">
+        <label for="to">Til</label>
+        <input id="to" type="search" placeholder="Holdeplass, f.eks. Sarpsborg bussterminal" enterkeyhint="search">
+        <ul class="suggestions" id="to-list" role="listbox" hidden></ul>
+      </div>
+    </form>
+  </header>
+
+  <main>
+    <div id="map" aria-label="Kart med bussene"></div>
+    <section class="panel departures">
+      <div class="dep-head">
+        <h2>Neste avganger</h2>
+        <span id="live" class="live" hidden>● Live</span>
+      </div>
+      <p id="status" class="status">Velg Fra og Til for å se avganger og bussene på kartet.</p>
+      <ol id="dep-list" class="dep-list"></ol>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
