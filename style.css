@@ -8,6 +8,8 @@
   --accent-fg: #ffffff;
   --late: #b3401e;
   --ok: #1d7a3a;
+  --route: #0f5c4d;
+  --next-bg: #e3f0ec;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -21,6 +23,8 @@
     --accent-fg: #0b1513;
     --late: #ff8a65;
     --ok: #6fd08c;
+    --route: #3fb59a;
+    --next-bg: #1d2e2b;
     color-scheme: dark;
   }
 }
@@ -114,6 +118,19 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .late { color: var(--late); }
 .ontime { color: var(--ok); }
 .bus-state { grid-column: 1 / -1; font-size: 0.85rem; color: var(--muted); }
+.dep .time s { color: var(--muted); }
+.dep.cancelled .where, .dep.cancelled .lines { opacity: 0.55; }
+
+/* Neste avgang, stort øverst */
+.next {
+  display: flex; align-items: center; gap: 12px;
+  margin: 10px 0 4px; padding: 12px 14px;
+  border-radius: 12px; background: var(--next-bg);
+}
+.next > div { min-width: 0; }
+.next-main { font-size: 1.15rem; font-weight: 700; }
+.next-sub { font-size: 0.88rem; color: var(--muted); }
+.badge.big { font-size: 1.1rem; padding: 6px 10px; min-width: 2.6em; }
 
 /* Bussmarkør på kartet */
 .bus-icon { background: none; border: none; }

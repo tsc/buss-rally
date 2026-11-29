@@ -6,25 +6,29 @@ const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
 const JOURNEY_PLANNER = 'https://api.entur.io/journey-planner/v3/graphql';
 const VEHICLES = 'https://api.entur.io/realtime/v2/vehicles/graphql';
+const VEHICLES_WS = 'wss://api.entur.io/realtime/v2/vehicles/subscriptions';
 
 const HOME = { lat: 59.25, lon: 11.02, zoom: 11 }; // Fredrikstad/Sarpsborg
 const DEFAULT_ROUTE = {
   from: { id: 'NSR:StopPlace:2306', name: 'Fredrikstad bussterminal', lat: 59.213885, lon: 10.940347 },
   to: { id: 'NSR:StopPlace:2952', name: 'Sarpsborg bussterminal', lat: 59.283021, lon: 11.107142 },
 };
-const VEHICLE_POLL_MS = 5000;
-const TRIPS_REFRESH_MS = 60000;
+const POLL_MS_FALLBACK = 5000;  // uten live-abonnement
+const POLL_MS_LIVE = 20000;     // med live-abonnement (fanger busser utenfor området)
+const TRIPS_REFRESH_MS = 30000;
 const MAX_VEHICLE_AGE_MS = 10 * 60 * 1000;
+const VEHICLE_FORGET_MS = 45000; // fjern busser vi ikke har hørt fra på så lenge
 const STORAGE_KEY = 'buss-rally:route';
 
 const state = {
   from: null,
   to: null,
-  trips: [],          // [{ startTime, aimedStart, endTime, legs:[...], journeyId, lineRefs }]
-  vehicles: new Map(), // vehicleId -> vehicle
+  trips: [],
+  vehicles: new Map(), // vehicleId -> { ...vehicle, seenAt }
   selectedJourney: null,
-  timers: { vehicles: null, trips: null },
   requestSeq: 0,
+  pollTimer: null,
+  tripsTimer: null,
 };
 
 // ---------- Hjelpere ----------
@@ -59,16 +63,24 @@ async function gql(url, query, variables) {
 
 const timeFmt = new Intl.DateTimeFormat('nb-NO', { hour: '2-digit', minute: '2-digit' });
 const fmtTime = (iso) => timeFmt.format(new Date(iso));
+const minutesUntil = (iso) => Math.round((new Date(iso) - Date.now()) / 60000);
 
-function minutesUntil(iso) {
-  return Math.round((new Date(iso) - Date.now()) / 60000);
+const dayFmt = new Intl.DateTimeFormat('nb-NO', { weekday: 'long' });
+function dayLabel(iso) {
+  const d = new Date(iso);
+  const today = new Date();
+  const tomorrow = new Date(); tomorrow.setDate(today.getDate() + 1);
+  if (d.toDateString() === today.toDateString()) return '';
+  if (d.toDateString() === tomorrow.toDateString()) return 'i morgen ';
+  return `${dayFmt.format(d)} `;
 }
 
-function fmtCountdown(iso) {
+// Kort ventetid i minutter, ellers klokkeslett.
+function fmtMinutes(iso) {
   const m = minutesUntil(iso);
   if (m <= 0) return 'nå';
-  if (m < 60) return `om ${m} min`;
-  return `om ${Math.floor(m / 60)} t ${m % 60} min`;
+  if (m < 60) return `${m} min`;
+  return `${dayLabel(iso)}${fmtTime(iso)}`;
 }
 
 function fmtDelay(seconds) {
@@ -85,6 +97,14 @@ const OCCUPANCY = {
   notAcceptingPassengers: 'Tar ikke passasjerer',
 };
 
+function vehicleWord(mode) {
+  if (mode === 'bus' || mode === 'coach') return 'Bussen';
+  if (mode === 'rail') return 'Toget';
+  if (mode === 'tram') return 'Trikken';
+  if (mode === 'water') return 'Båten';
+  return 'Kjøretøyet';
+}
+
 function setStatus(text) { $('status').textContent = text; $('status').hidden = !text; }
 
 function saveRoute() {
@@ -98,6 +118,22 @@ function loadRoute() {
   return null;
 }
 
+// Googles polyline-format (presisjon 5), som Journey Planner bruker i pointsOnLink.
+function decodePolyline(str) {
+  const pts = [];
+  let i = 0, lat = 0, lon = 0;
+  while (i < str.length) {
+    for (const axis of [0, 1]) {
+      let shift = 0, result = 0, b;
+      do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      const d = result & 1 ? ~(result >> 1) : result >> 1;
+      if (axis === 0) lat += d; else lon += d;
+    }
+    pts.push([lat / 1e5, lon / 1e5]);
+  }
+  return pts;
+}
+
 // ---------- Kart ----------
 const map = L.map('map', { zoomControl: true }).setView([HOME.lat, HOME.lon], HOME.zoom);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -105,9 +141,12 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Sanntid: <a href="https://entur.no">Entur</a>',
 }).addTo(map);
 
+const routeLayer = L.layerGroup().addTo(map);
 const stopLayer = L.layerGroup().addTo(map);
 const busLayer = L.layerGroup().addTo(map);
-const busMarkers = new Map(); // vehicleId -> marker
+const busMarkers = new Map();
+
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
 function stopIcon(kind) {
   return L.divIcon({ className: 'bus-icon', html: `<div class="stop-dot ${kind}"></div>`, iconSize: [16, 16], iconAnchor: [8, 8] });
@@ -125,6 +164,23 @@ function drawStops() {
   }
   if (pts.length === 2) map.fitBounds(pts, { padding: [40, 40], maxZoom: 14 });
   else if (pts.length === 1) map.setView(pts[0], 14);
+}
+
+// Tegner ruten for valgt avgang, eller den første avgangen hvis ingen er valgt.
+function drawRoute() {
+  routeLayer.clearLayers();
+  const trip = state.trips.find((t) => t.journeyId === state.selectedJourney) || state.trips[0];
+  if (!trip) return;
+  const accent = cssVar('--route') || '#0f5c4d';
+  for (const leg of trip.legs) {
+    const enc = leg.pointsOnLink?.points;
+    if (!enc) continue;
+    const pts = decodePolyline(enc);
+    const isWalk = leg.mode === 'foot';
+    L.polyline(pts, isWalk
+      ? { color: '#6b7a77', weight: 4, dashArray: '2 8', opacity: 0.9 }
+      : { color: accent, weight: 6, opacity: 0.75 }).addTo(routeLayer);
+  }
 }
 
 function busIcon(v, kind) {
@@ -145,9 +201,9 @@ function busPopup(v) {
   return el('div', {},
     el('strong', {}, `Linje ${v.line?.publicCode ?? '?'}`), ' ', v.destinationName ? `mot ${v.destinationName}` : '',
     el('br'),
-    delay ? el('span', { class: delay.cls }, delay.text) : 'Ingen forsinkelsesdata',
+    delay ? ['Nå: ', el('span', { class: delay.cls }, delay.text)] : 'Ingen forsinkelsesdata',
     OCCUPANCY[v.occupancyStatus] ? [el('br'), `Belegg: ${OCCUPANCY[v.occupancyStatus]}`] : null,
-    updated != null ? [el('br'), el('small', {}, `Oppdatert for ${updated} s siden`)] : null,
+    updated != null ? [el('br'), el('small', {}, `Posisjon fra ${updated} s siden`)] : null,
   );
 }
 
@@ -180,6 +236,14 @@ function drawBuses() {
   for (const [id, m] of busMarkers) {
     if (!seen.has(id)) { busLayer.removeLayer(m); busMarkers.delete(id); }
   }
+}
+
+// Samler opp oppdateringer fra abonnementet så vi ikke tegner om for hver enkelt buss.
+let renderQueued = false;
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => { renderQueued = false; drawBuses(); renderTrips(); }, 400);
 }
 
 // ---------- Holdeplass-søk ----------
@@ -254,9 +318,7 @@ const TRIP_QUERY = `
 query ($from: String!, $to: String!) {
   trip(from: {place: $from}, to: {place: $to}, numTripPatterns: 6) {
     tripPatterns {
-      expectedStartTime
       expectedEndTime
-      duration
       legs {
         mode
         aimedStartTime
@@ -266,15 +328,66 @@ query ($from: String!, $to: String!) {
         toPlace { name }
         line { id publicCode }
         serviceJourney { id }
-        fromEstimatedCall { destinationDisplay { frontText } }
+        pointsOnLink { points }
+        fromEstimatedCall {
+          stopPositionInPattern
+          cancellation
+          realtime
+          aimedDepartureTime
+          expectedDepartureTime
+          destinationDisplay { frontText }
+        }
+        serviceJourneyEstimatedCalls {
+          stopPositionInPattern
+          actualArrivalTime
+          actualDepartureTime
+        }
       }
     }
   }
 }`;
 
+function toTrip(p) {
+  const transitLegs = p.legs.filter((l) => l.mode !== 'foot' && l.serviceJourney);
+  const first = transitLegs[0];
+  if (!first) return null;
+  const call = first.fromEstimatedCall || {};
+  const departs = call.expectedDepartureTime || first.expectedStartTime;
+  const aimed = call.aimedDepartureTime || first.aimedStartTime;
+
+  // Hvor langt har bussen kommet? Siste stopp med faktisk passeringstid.
+  let lastPassed = -1;
+  for (const c of first.serviceJourneyEstimatedCalls || []) {
+    if (c.actualDepartureTime || c.actualArrivalTime) lastPassed = Math.max(lastPassed, c.stopPositionInPattern);
+  }
+  const myPos = call.stopPositionInPattern;
+  const myCall = (first.serviceJourneyEstimatedCalls || []).find((c) => c.stopPositionInPattern === myPos);
+
+  return {
+    legs: p.legs,
+    transitLegs,
+    first,
+    journeyId: first.serviceJourney.id,
+    departs,
+    aimed,
+    arrives: p.expectedEndTime,
+    realtime: Boolean(call.realtime ?? first.realtime),
+    cancelled: Boolean(call.cancellation),
+    delaySec: (new Date(departs) - new Date(aimed)) / 1000,
+    stopsAway: myPos != null && lastPassed >= 0 ? myPos - lastPassed : null,
+    departed: Boolean(myCall?.actualDepartureTime),
+  };
+}
+
 function trackedJourneys() {
   const s = new Set();
-  for (const t of state.trips) for (const l of t.transitLegs) if (l.serviceJourney) s.add(l.serviceJourney.id);
+  for (const t of state.trips) for (const l of t.transitLegs) s.add(l.serviceJourney.id);
+  return s;
+}
+
+function trackedLines() {
+  const s = new Set();
+  for (const t of state.trips) for (const l of t.transitLegs) if (l.line?.id) s.add(l.line.id);
   return s;
 }
 
@@ -285,12 +398,11 @@ async function loadTrips() {
   try {
     const data = await gql(JOURNEY_PLANNER, TRIP_QUERY, { from: state.from.id, to: state.to.id });
     if (seq !== state.requestSeq) return;
-    state.trips = (data.trip?.tripPatterns || []).map((p) => {
-      const transitLegs = p.legs.filter((l) => l.mode !== 'foot' && l.serviceJourney);
-      return { ...p, transitLegs, first: transitLegs[0] };
-    }).filter((t) => t.first);
+    state.trips = (data.trip?.tripPatterns || []).map(toTrip).filter(Boolean)
+      .filter((t) => !t.departed || minutesUntil(t.departs) > -2);
     if (state.selectedJourney && !trackedJourneys().has(state.selectedJourney)) state.selectedJourney = null;
-    setStatus(state.trips.length ? '' : 'Fant ingen avganger med kollektivtransport akkurat nå.');
+    setStatus(state.trips.length ? '' : 'Fant ingen avganger akkurat nå.');
+    drawRoute();
     renderTrips();
     pollVehicles();
   } catch (err) {
@@ -303,27 +415,55 @@ function vehicleForJourney(journeyId) {
   return null;
 }
 
+// Én kort setning om hvor bussen er akkurat nå.
+function whereIsIt(t) {
+  const who = vehicleWord(t.first.mode);
+  if (t.cancelled) return { text: 'Innstilt', cls: 'late' };
+  if (t.departed) return { text: `${who} har gått fra holdeplassen` };
+  if (t.stopsAway === 0) return { text: `${who} er ved holdeplassen nå`, cls: 'ontime' };
+  if (t.stopsAway > 0) return { text: `${who} er ${t.stopsAway} stopp unna` };
+  if (vehicleForJourney(t.journeyId)) return { text: `${who} er på vei til startholdeplassen` };
+  return { text: t.realtime ? 'Ikke startet ennå' : 'Ingen sanntid ennå, viser rutetid' };
+}
+
+function renderNext() {
+  const box = $('next');
+  const t = state.trips.find((x) => !x.cancelled && !x.departed);
+  if (!t) { box.hidden = true; return; }
+  const who = vehicleWord(t.first.mode);
+  const line = t.first.line?.publicCode ?? '';
+  const m = minutesUntil(t.departs);
+  const delay = t.realtime ? fmtDelay(t.delaySec) : null;
+  box.replaceChildren(
+    el('span', { class: 'badge big' }, line),
+    el('div', {},
+      el('div', { class: 'next-main' },
+        m <= 0 ? `${who} går nå`
+          : m < 60 ? `${who} er her om ${m} min`
+          : `Neste går ${dayLabel(t.departs)}kl. ${fmtTime(t.departs)}`),
+      el('div', { class: 'next-sub' },
+        `kl. ${fmtTime(t.departs)}`,
+        delay ? [' · ', el('span', { class: delay.cls }, delay.text)] : ''),
+      el('div', { class: 'next-sub' }, whereIsIt(t).text),
+    ),
+  );
+  box.hidden = false;
+}
+
 function renderTrips() {
+  renderNext();
   const list = $('dep-list');
   list.replaceChildren(...state.trips.map((t) => {
     const leg = t.first;
-    const id = leg.serviceJourney.id;
-    const bus = vehicleForJourney(id);
-    const delaySec = (new Date(leg.expectedStartTime) - new Date(leg.aimedStartTime)) / 1000;
-    const changed = Math.abs(delaySec) >= 60;
+    const id = t.journeyId;
     const transfers = t.transitLegs.length - 1;
-
-    let busState;
-    if (bus) {
-      const d = fmtDelay(bus.delay);
-      const who = leg.mode === 'bus' || leg.mode === 'coach' ? 'Bussen' : leg.mode === 'rail' ? 'Toget' : 'Kjøretøyet';
-      busState = el('div', { class: 'bus-state' }, `📍 ${who} er på kartet`, d ?[' · ', el('span', { class: d.cls }, d.text)] : null);
-    } else {
-      busState = el('div', { class: 'bus-state' }, leg.realtime ? 'Sanntid, men ingen GPS-posisjon ennå' : 'Ingen sanntidsposisjon ennå');
-    }
+    const delay = t.realtime && !t.cancelled ? fmtDelay(t.delaySec) : null;
+    const changed = Math.abs(t.delaySec) >= 60;
+    const where = whereIsIt(t);
+    const onMap = Boolean(vehicleForJourney(id));
 
     return el('li', {
-      class: `dep${state.selectedJourney === id ? ' active' : ''}`,
+      class: `dep${state.selectedJourney === id ? ' active' : ''}${t.cancelled ? ' cancelled' : ''}`,
       tabindex: '0',
       onclick: () => selectJourney(id),
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectJourney(id); } },
@@ -331,19 +471,26 @@ function renderTrips() {
       el('div', { class: 'lines' }, t.transitLegs.map((l) => el('span', { class: 'badge' }, l.line?.publicCode ?? l.mode))),
       el('div', { class: 'where' },
         el('div', {}, leg.fromEstimatedCall?.destinationDisplay?.frontText || leg.toPlace.name),
-        el('small', {}, `Fra ${leg.fromPlace.name}`, transfers > 0 ? ` · ${transfers} bytte` : '', ` · fremme ${fmtTime(t.expectedEndTime)}`),
+        el('small', {}, `Fra ${leg.fromPlace.name}`, transfers > 0 ? ` · ${transfers} bytte` : '', ` · fremme ${fmtTime(t.arrives)}`),
       ),
       el('div', { class: 'time' },
-        el('strong', {}, fmtCountdown(leg.expectedStartTime)),
-        el('small', { class: changed ? 'late' : null }, fmtTime(leg.expectedStartTime), changed ? ` (${fmtTime(leg.aimedStartTime)})` : ''),
+        el('strong', { class: t.cancelled ? 'late' : null }, t.cancelled ? 'Innstilt' : fmtMinutes(t.departs)),
+        el('small', {},
+          fmtTime(t.departs),
+          changed ? [' ', el('s', {}, fmtTime(t.aimed))] : ''),
       ),
-      busState,
+      el('div', { class: 'bus-state' },
+        onMap ? '📍 ' : '',
+        el('span', { class: where.cls || null }, where.text),
+        delay ? [' · ', el('span', { class: delay.cls }, delay.text)] : '',
+      ),
     );
   }));
 }
 
 function selectJourney(id) {
   state.selectedJourney = state.selectedJourney === id ? null : id;
+  drawRoute();
   renderTrips();
   drawBuses();
   const bus = state.selectedJourney && vehicleForJourney(state.selectedJourney);
@@ -362,60 +509,165 @@ function routeBox() {
   const lats = [state.from.lat, state.to.lat];
   const lons = [state.from.lon, state.to.lon];
   const pad = 0.03;
+  const r = (n) => Math.round(n * 1e4) / 1e4;
   return {
-    minLat: Math.min(...lats) - pad, maxLat: Math.max(...lats) + pad,
-    minLon: Math.min(...lons) - pad * 2, maxLon: Math.max(...lons) + pad * 2,
+    minLat: r(Math.min(...lats) - pad), maxLat: r(Math.max(...lats) + pad),
+    minLon: r(Math.min(...lons) - pad * 2), maxLon: r(Math.max(...lons) + pad * 2),
   };
+}
+
+function isRelevant(v) {
+  const sj = v.serviceJourney?.id;
+  return (sj && trackedJourneys().has(sj)) || trackedLines().has(v.line?.lineRef);
+}
+
+function upsertVehicle(v) {
+  if (!v || !v.location) return false;
+  if (v.lastUpdated && Date.now() - new Date(v.lastUpdated) > MAX_VEHICLE_AGE_MS) return false;
+  if (!isRelevant(v)) return false;
+  state.vehicles.set(v.vehicleId, { ...v, seenAt: Date.now() });
+  return true;
+}
+
+function forgetOldVehicles() {
+  const now = Date.now();
+  for (const [id, v] of state.vehicles) {
+    if (now - v.seenAt > VEHICLE_FORGET_MS || !isRelevant(v)) state.vehicles.delete(id);
+  }
 }
 
 async function pollVehicles() {
   if (!state.from || !state.to || !state.trips.length) return;
   const journeys = [...trackedJourneys()];
-  const lineRefs = new Set(state.trips.flatMap((t) => t.transitLegs.map((l) => l.line?.id).filter(Boolean)));
   const b = routeBox();
-  // Én forespørsel: hver av reisene våre (uansett hvor bussen er) + alle busser i området rundt ruten.
+  // Hver av reisene våre (uansett hvor bussen er) + alle busser i området rundt ruten.
   const parts = journeys.map((id, i) => `j${i}: vehicles(serviceJourneyId: ${JSON.stringify(id)}) { ${VEHICLE_FIELDS} }`);
   parts.push(`area: vehicles(boundingBox: {minLat: ${b.minLat}, minLon: ${b.minLon}, maxLat: ${b.maxLat}, maxLon: ${b.maxLon}}) { ${VEHICLE_FIELDS} }`);
   try {
     const data = await gql(VEHICLES, `{ ${parts.join('\n')} }`);
-    const next = new Map();
-    const now = Date.now();
-    for (const [key, list] of Object.entries(data || {})) {
-      for (const v of list || []) {
-        if (!v.location || (v.lastUpdated && now - new Date(v.lastUpdated) > MAX_VEHICLE_AGE_MS)) continue;
-        // Fra området tar vi bare med busser på linjene som går mellom holdeplassene dine.
-        if (key === 'area' && !lineRefs.has(v.line?.lineRef)) continue;
-        next.set(v.vehicleId, v);
-      }
-    }
-    state.vehicles = next;
-    $('live').hidden = false;
+    for (const list of Object.values(data || {})) for (const v of list || []) upsertVehicle(v);
+    forgetOldVehicles();
+    updateLiveBadge();
     drawBuses();
     renderTrips();
   } catch {
-    $('live').hidden = true;
+    updateLiveBadge(true);
   }
 }
 
-// ---------- Flyt ----------
-function restartTimers() {
-  clearInterval(state.timers.vehicles);
-  clearInterval(state.timers.trips);
-  state.timers.vehicles = setInterval(() => { if (!document.hidden) pollVehicles(); }, VEHICLE_POLL_MS);
-  state.timers.trips = setInterval(() => { if (!document.hidden) loadTrips(); }, TRIPS_REFRESH_MS);
+function schedulePoll() {
+  clearTimeout(state.pollTimer);
+  const ms = live.connected ? POLL_MS_LIVE : POLL_MS_FALLBACK;
+  state.pollTimer = setTimeout(async () => {
+    if (!document.hidden) await pollVehicles();
+    schedulePoll();
+  }, ms);
 }
 
+// ---------- Live-abonnement (GraphQL over WebSocket) ----------
+const live = {
+  ws: null,
+  connected: false,
+  subId: 0,
+  activeSub: null,
+  retry: 0,
+  retryTimer: null,
+};
+
+function liveSend(msg) {
+  if (live.ws && live.ws.readyState === WebSocket.OPEN) live.ws.send(JSON.stringify(msg));
+}
+
+function liveSubscribe() {
+  if (!live.connected || !state.from || !state.to) return;
+  if (live.activeSub) liveSend({ id: live.activeSub, type: 'complete' });
+  const b = routeBox();
+  live.activeSub = String(++live.subId);
+  liveSend({
+    id: live.activeSub,
+    type: 'subscribe',
+    payload: {
+      query: `subscription { vehicles(boundingBox: {minLat: ${b.minLat}, minLon: ${b.minLon}, maxLat: ${b.maxLat}, maxLon: ${b.maxLon}}) { ${VEHICLE_FIELDS} } }`,
+    },
+  });
+}
+
+function liveConnect() {
+  if (live.ws || document.hidden) return;
+  let ws;
+  try { ws = new WebSocket(VEHICLES_WS, 'graphql-transport-ws'); } catch { return liveRetry(); }
+  live.ws = ws;
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'connection_init', payload: { 'ET-Client-Name': CLIENT_NAME } }));
+  ws.onmessage = (e) => {
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type === 'connection_ack') {
+      live.connected = true;
+      live.retry = 0;
+      updateLiveBadge();
+      liveSubscribe();
+      schedulePoll();
+    } else if (m.type === 'ping') {
+      liveSend({ type: 'pong' });
+    } else if (m.type === 'next' && m.id === live.activeSub) {
+      const list = m.payload?.data?.vehicles || [];
+      let changed = false;
+      for (const v of list) changed = upsertVehicle(v) || changed;
+      if (changed) scheduleRender();
+    }
+  };
+  ws.onclose = () => {
+    live.ws = null;
+    live.activeSub = null;
+    const wasConnected = live.connected;
+    live.connected = false;
+    updateLiveBadge();
+    if (wasConnected) schedulePoll(); // tilbake til hyppig polling
+    liveRetry();
+  };
+  ws.onerror = () => { try { ws.close(); } catch {} };
+}
+
+function liveRetry() {
+  clearTimeout(live.retryTimer);
+  if (document.hidden) return;
+  const delay = Math.min(60000, 2000 * 2 ** live.retry++);
+  live.retryTimer = setTimeout(liveConnect, delay);
+}
+
+function liveDisconnect() {
+  clearTimeout(live.retryTimer);
+  if (live.ws) { live.ws.onclose = null; live.ws.close(); }
+  live.ws = null;
+  live.connected = false;
+  live.activeSub = null;
+}
+
+function updateLiveBadge(error) {
+  const badge = $('live');
+  if (error && !live.connected) { badge.hidden = true; return; }
+  badge.hidden = !state.trips.length;
+  badge.textContent = live.connected ? '● Live' : '● Oppdateres hvert 5. s';
+  badge.title = live.connected ? 'Posisjonene kommer fortløpende fra Entur' : 'Live-tilkoblingen er nede, henter posisjoner hvert 5. sekund';
+}
+
+// ---------- Flyt ----------
 function routeChanged() {
   drawStops();
   state.trips = [];
   state.vehicles = new Map();
   state.selectedJourney = null;
+  routeLayer.clearLayers();
   $('dep-list').replaceChildren();
+  $('next').hidden = true;
   drawBuses();
   if (state.from && state.to) {
     saveRoute();
     loadTrips();
-    restartTimers();
+    clearInterval(state.tripsTimer);
+    state.tripsTimer = setInterval(() => { if (!document.hidden) loadTrips(); }, TRIPS_REFRESH_MS);
+    schedulePoll();
+    if (live.connected) liveSubscribe(); else liveConnect();
   } else {
     setStatus('Velg Fra og Til for å se avganger og bussene på kartet.');
   }
@@ -431,12 +683,14 @@ $('swap').addEventListener('click', () => {
   routeChanged();
 });
 
+// Spar batteri: koble fra når appen ligger i bakgrunnen, og hent alt på nytt når du kommer tilbake.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && state.from && state.to) { loadTrips(); }
+  if (document.hidden) { liveDisconnect(); updateLiveBadge(); return; }
+  if (state.from && state.to) { loadTrips(); liveConnect(); schedulePoll(); }
 });
 
-// Oppdater nedtellingen hvert halve minutt uten å hente på nytt.
-setInterval(() => { if (state.trips.length) renderTrips(); }, 30000);
+// Oppdater nedtellingen hvert 15. sekund uten å hente på nytt.
+setInterval(() => { if (state.trips.length && !document.hidden) renderTrips(); }, 15000);
 
 // Start med sist brukte strekning, ellers Fredrikstad → Sarpsborg som eksempel.
 const initial = loadRoute() || DEFAULT_ROUTE;

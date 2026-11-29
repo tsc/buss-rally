@@ -2,10 +2,14 @@
 
 Velg Fra- og Til-holdeplass og se de neste avgangene. Bussene som kjører strekningen vises live på kartet. Appen bruker de åpne API-ene til Entur og fungerer i hele Norge. Den starter med Fredrikstad bussterminal → Sarpsborg bussterminal som eksempel.
 
-**Status: MVP (fase 1)**
+**Status: fase 2**
 - Holdeplass-søk med autocomplete (Entur Geocoder)
-- De neste avgangene med linje, nedtelling og forsinkelse (Journey Planner v3)
-- Kjøretøyene for avgangene dine, og andre busser på de samme linjene rundt ruten, live på kartet med linjenummer, retning, forsinkelse og belegg (Vehicle Positions). Posisjonene oppdateres hvert 5. sekund.
+- De neste avgangene med linje, nedtelling og forsinkelse ved holdeplassen din (Journey Planner v3)
+- «Bussen er her om 4 min» øverst, og hvor mange stopp unna bussen er
+- Innstilte avganger vises tydelig
+- Ruten tegnet på kartet for valgt avgang (eller den første)
+- Kjøretøyene for avgangene dine, og andre busser på de samme linjene rundt ruten, live på kartet med linjenummer, retning, forsinkelse og belegg (Vehicle Positions)
+- Live-oppdatering via GraphQL subscriptions (WebSocket). Faller tilbake til å hente posisjoner hvert 5. sekund hvis tilkoblingen faller ut. Kobler fra når appen ligger i bakgrunnen.
 - Trykk på en avgang for å følge akkurat den bussen.
 - Strekningen du brukte sist, huskes i nettleseren.
 
@@ -32,5 +36,4 @@ Slå på GitHub Pages for repoet (Settings → Pages → «Deploy from a branch�
 
 ## Videre
 
-- Fase 2: ruten tegnet på kartet, nedtelling til bussen er ved holdeplassen, forsinkelse
 - Fase 3: favoritter, PWA som kan installeres, varsler
