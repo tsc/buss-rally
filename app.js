@@ -2,7 +2,7 @@
 
 // ---------- Oppsett ----------
 // Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -606,6 +606,10 @@ function drawApproaches() {
 }
 
 // ---------- Holdeplasser langs rutene (kan slås av og på) ----------
+// Eget kartlag over rutelinjene (men under bussene), så holdeplassene aldri havner under en linje
+// som blir tegnet på nytt når bussene flytter seg.
+map.createPane('routeStops').style.zIndex = 450;
+const routeStopsRenderer = L.svg({ pane: 'routeStops', padding: 1 });
 const routeStopsLayer = L.layerGroup();
 let showRouteStops = false;
 try { showRouteStops = localStorage.getItem('buss-rally:stops') === 'on'; } catch {}
@@ -642,7 +646,7 @@ function drawRouteStops() {
   const add = (c, color, note) => {
     const time = stopTime(c);
     L.circleMarker([c.quay.latitude, c.quay.longitude], {
-      radius: 5, weight: 2.5, color, fillColor: '#ffffff', fillOpacity: 1,
+      radius: 5, weight: 2.5, color, fillColor: '#ffffff', fillOpacity: 1, pane: 'routeStops', renderer: routeStopsRenderer,
     }).bindPopup(el('div', {}, el('strong', {}, c.quay.name), el('br'), note, time ? ` · ca. ${time}` : ''))
       .addTo(routeStopsLayer);
   };
