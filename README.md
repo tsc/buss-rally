@@ -33,7 +33,7 @@ Slå på GitHub Pages for repoet (Settings → Pages → «Deploy from a branch�
 
 ## Ny versjon
 
-Når `app.js` eller `style.css` endres, øk tallet i `?v=` i `index.html`. Ellers kan mobilen bruke den gamle versjonen fra mellomlageret i opptil 10 minutter.
+Når `app.js` eller `style.css` endres, øk `APP_VERSION` i `app.js` og tallet i `?v=` i `index.html` (begge steder). Ellers kan mobilen bruke den gamle versjonen fra mellomlageret i opptil 10 minutter. Versjonen vises nede i venstre hjørne av kartet.
 
 ## Filer
 

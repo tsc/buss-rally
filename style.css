@@ -173,6 +173,14 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .tag.gps { background: var(--accent); color: var(--accent-fg); }
 .tag.est { border: 1px dashed var(--accent); color: var(--accent); }
 
+.app-version {
+  margin: 0 0 4px 6px !important;
+  padding: 1px 6px; border-radius: 4px;
+  background: var(--panel); color: var(--muted);
+  font: 600 11px/1.5 var(--font); font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
 .stop-dot { width: 16px; height: 16px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 .stop-dot.from { background: #1d7a3a; }
 .stop-dot.to { background: #b3401e; }

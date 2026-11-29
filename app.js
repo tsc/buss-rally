@@ -1,6 +1,8 @@
 'use strict';
 
 // ---------- Oppsett ----------
+// Øk APP_VERSION og ?v= i index.html sammen ved hver ny versjon.
+const APP_VERSION = '5';
 const CLIENT_NAME = 'rally-bussapp';
 const HEADERS = { 'ET-Client-Name': CLIENT_NAME };
 const GEOCODER = 'https://api.entur.io/geocoder/v1/autocomplete';
@@ -140,6 +142,15 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Sanntid: <a href="https://entur.no">Entur</a>',
 }).addTo(map);
+
+// Versjonsnummer nede i venstre hjørne av kartet.
+const versionControl = L.control({ position: 'bottomleft' });
+versionControl.onAdd = () => {
+  const div = el('div', { class: 'app-version', title: 'Versjonen av Buss-rally som kjører nå' }, `v${APP_VERSION}`);
+  L.DomEvent.disableClickPropagation(div);
+  return div;
+};
+versionControl.addTo(map);
 
 const routeLayer = L.layerGroup().addTo(map);
 const approachLayer = L.layerGroup().addTo(map);
